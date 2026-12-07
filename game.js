@@ -3,8 +3,22 @@
 
   const WIDTH = 960;
   const HEIGHT = 540;
+  const LEVEL = 1;
+  const ROUND_DURATION = 90;
+  const MECHANISM_COUNT = 2;
+  const MECHANISM_SCORE = 100;
   const canvas = document.getElementById("game-canvas");
   const context = canvas.getContext("2d");
+  const hud = {
+    level: document.getElementById("level-value"),
+    score: document.getElementById("score-value"),
+    timer: document.getElementById("timer-value"),
+    timerStat: document.getElementById("timer-stat"),
+    progress: document.getElementById("mechanism-progress"),
+    progressText: document.getElementById("mechanism-progress-text"),
+    status: document.getElementById("game-status"),
+    restartButton: document.getElementById("restart-button"),
+  };
 
   if (!context) {
     throw new Error("Unable to initialize the game canvas.");
@@ -18,6 +32,11 @@
     gearAwake: false,
     bridgeExtended: false,
     hoveredObject: null,
+    score: 0,
+    timeRemaining: ROUND_DURATION,
+    activatedMechanisms: new Set(),
+    isComplete: false,
+    isGameOver: false,
   };
 
   const interactables = [
@@ -28,14 +47,63 @@
   function resetGame() {
     game.elapsedSeconds = 0;
     game.isPaused = false;
+    game.lastFrameTime = 0;
     game.gearAwake = false;
     game.bridgeExtended = false;
+    game.score = 0;
+    game.timeRemaining = ROUND_DURATION;
+    game.activatedMechanisms.clear();
+    game.isComplete = false;
+    game.isGameOver = false;
+    updateHud();
+  }
+
+  function formatTime(seconds) {
+    const totalSeconds = Math.ceil(seconds);
+    const minutes = Math.floor(totalSeconds / 60);
+    const remainingSeconds = totalSeconds % 60;
+    return `${String(minutes).padStart(2, "0")}:${String(remainingSeconds).padStart(2, "0")}`;
+  }
+
+  function updateHud() {
+    const progress = Number(game.gearAwake) + Number(game.bridgeExtended);
+    hud.level.textContent = String(LEVEL).padStart(2, "0");
+    hud.score.textContent = String(game.score);
+    hud.timer.textContent = formatTime(game.timeRemaining);
+    hud.progress.value = progress;
+    hud.progressText.textContent = `${progress} / ${MECHANISM_COUNT}`;
+    hud.timerStat.classList.toggle("is-warning", game.timeRemaining <= 20);
+
+    if (game.isComplete) {
+      hud.status.textContent = "Sanctum restored! Both mechanisms are active.";
+    } else if (game.isGameOver) {
+      hud.status.textContent = "Time expired. Restart to try again.";
+    } else if (game.isPaused) {
+      hud.status.textContent = "Paused. Press Space to resume.";
+    } else {
+      hud.status.textContent = "Activate both mechanisms before time runs out.";
+    }
+  }
+
+  function activateMechanism(id, isActive) {
+    if (isActive && !game.activatedMechanisms.has(id)) {
+      game.activatedMechanisms.add(id);
+      game.score += MECHANISM_SCORE;
+    }
+    if (game.gearAwake && game.bridgeExtended) {
+      game.isComplete = true;
+    }
+    updateHud();
   }
 
   window.addEventListener("keydown", (event) => {
     if (event.code === "Space") {
+      if (event.target === hud.restartButton || game.isComplete || game.isGameOver) return;
       event.preventDefault();
-      if (!event.repeat) game.isPaused = !game.isPaused;
+      if (!event.repeat) {
+        game.isPaused = !game.isPaused;
+        updateHud();
+      }
     } else if (event.code === "KeyR" && !event.repeat) {
       resetGame();
     }
@@ -59,6 +127,7 @@
   });
 
   canvas.addEventListener("pointerdown", (event) => {
+    if (game.isComplete || game.isGameOver) return;
     const bounds = canvas.getBoundingClientRect();
     const x = ((event.clientX - bounds.left) / bounds.width) * WIDTH;
     const y = ((event.clientY - bounds.top) / bounds.height) * HEIGHT;
@@ -68,10 +137,14 @@
 
     if (target && target.id === "gear") {
       game.gearAwake = !game.gearAwake;
+      activateMechanism(target.id, game.gearAwake);
     } else if (target && target.id === "lever") {
       game.bridgeExtended = !game.bridgeExtended;
+      activateMechanism(target.id, game.bridgeExtended);
     }
   });
+
+  hud.restartButton.addEventListener("click", resetGame);
 
   function drawStone(x, y, width, height, color) {
     context.fillStyle = color;
@@ -299,12 +372,17 @@
     context.textAlign = "center";
     context.fillText("CLICK THE BRASS GEAR TO WAKE THE PENDULUMS  •  TURN THE RUNE LEVER TO EXTEND THE BRIDGE", WIDTH / 2, 512);
 
-    if (game.isPaused) {
+    if (game.isPaused || game.isComplete || game.isGameOver) {
       context.fillStyle = "rgba(12, 16, 18, 0.58)";
       context.fillRect(0, 0, WIDTH, HEIGHT);
       context.fillStyle = "#f1dfb6";
       context.font = "600 30px system-ui, sans-serif";
-      context.fillText("PAUSED", WIDTH / 2, HEIGHT / 2);
+      const message = game.isComplete
+        ? "SANCTUM RESTORED"
+        : game.isGameOver
+          ? "TIME EXPIRED"
+          : "PAUSED";
+      context.fillText(message, WIDTH / 2, HEIGHT / 2);
     }
   }
 
@@ -312,10 +390,18 @@
     const deltaSeconds = game.lastFrameTime
       ? Math.min((timestamp - game.lastFrameTime) / 1000, 0.05)
       : 0;
+    const displayedTimeBeforeUpdate = Math.ceil(game.timeRemaining);
     game.lastFrameTime = timestamp;
 
-    if (!game.isPaused) {
+    if (!game.isPaused && !game.isComplete && !game.isGameOver) {
       game.elapsedSeconds += deltaSeconds;
+      game.timeRemaining = Math.max(0, game.timeRemaining - deltaSeconds);
+      if (game.timeRemaining === 0) {
+        game.isGameOver = true;
+      }
+      if (Math.ceil(game.timeRemaining) !== displayedTimeBeforeUpdate || game.isGameOver) {
+        updateHud();
+      }
     }
 
     renderScene();
@@ -324,5 +410,6 @@
 
   canvas.width = WIDTH;
   canvas.height = HEIGHT;
+  updateHud();
   window.requestAnimationFrame(frame);
 })();

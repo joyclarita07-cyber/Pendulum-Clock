@@ -24,6 +24,111 @@ h1 {
   letter-spacing: 0.04em;
 }
 
+.hud {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(82px, 0.8fr)) minmax(150px, 1.5fr) auto;
+  gap: 10px;
+  margin-bottom: 10px;
+  text-align: left;
+}
+
+.hud-stat {
+  min-width: 0;
+  padding: 9px 12px;
+  border: 1px solid #46535a;
+  border-radius: 6px;
+  background: #1b2831;
+}
+
+.hud-label {
+  display: block;
+  margin-bottom: 2px;
+  color: #aebdc0;
+  font-size: 0.7rem;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.hud-stat strong {
+  color: #f0d496;
+  font-size: 1.05rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.progress-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.progress-heading .hud-label {
+  margin: 0;
+}
+
+.progress-heading strong {
+  font-size: 0.85rem;
+}
+
+progress {
+  display: block;
+  width: 100%;
+  height: 7px;
+  margin-top: 8px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 8px;
+  background: #35434a;
+  accent-color: #d3a855;
+}
+
+progress::-webkit-progress-bar {
+  border-radius: 8px;
+  background: #35434a;
+}
+
+progress::-webkit-progress-value {
+  border-radius: 8px;
+  background: #d3a855;
+}
+
+progress::-moz-progress-bar {
+  border-radius: 8px;
+  background: #d3a855;
+}
+
+.restart-button {
+  align-self: stretch;
+  padding: 0 16px;
+  border: 1px solid #d3a855;
+  border-radius: 6px;
+  background: #59472b;
+  color: #fff1cf;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.restart-button:hover {
+  background: #725a34;
+}
+
+.restart-button:focus-visible {
+  outline: 2px solid #f0d496;
+  outline-offset: 2px;
+}
+
+.game-status {
+  min-height: 1.25em;
+  margin: 0 0 10px;
+  color: #b7c8ce;
+  font-size: 0.85rem;
+}
+
+#timer-stat.is-warning strong {
+  color: #ff9a76;
+}
+
 canvas {
   display: block;
   width: 100%;
@@ -36,4 +141,27 @@ canvas {
   margin: 12px 0 0;
   color: #b7c8ce;
   font-size: 0.9rem;
+}
+
+@media (max-width: 620px) {
+  main {
+    padding: 14px;
+  }
+
+  h1 {
+    font-size: clamp(1.2rem, 5vw, 1.5rem);
+    overflow-wrap: anywhere;
+  }
+
+  .hud {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .progress-stat {
+    grid-column: span 2;
+  }
+
+  .restart-button {
+    min-height: 48px;
+  }
 }

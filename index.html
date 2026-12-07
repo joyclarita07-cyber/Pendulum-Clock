@@ -10,6 +10,29 @@
   <body>
     <main>
       <h1>Pendulum Synchronization</h1>
+      <section class="hud" aria-label="Game status">
+        <div class="hud-stat">
+          <span class="hud-label">Level</span>
+          <strong id="level-value">01</strong>
+        </div>
+        <div class="hud-stat">
+          <span class="hud-label">Score</span>
+          <strong id="score-value">0</strong>
+        </div>
+        <div class="hud-stat" id="timer-stat">
+          <span class="hud-label">Time left</span>
+          <strong id="timer-value">01:30</strong>
+        </div>
+        <div class="hud-stat progress-stat">
+          <div class="progress-heading">
+            <span class="hud-label">Mechanisms</span>
+            <strong id="mechanism-progress-text">0 / 2</strong>
+          </div>
+          <progress id="mechanism-progress" max="2" value="0" aria-label="Mechanism progress"></progress>
+        </div>
+        <button class="restart-button" id="restart-button" type="button">Restart</button>
+      </section>
+      <p class="game-status" id="game-status" aria-live="polite">Activate both mechanisms before time runs out.</p>
       <canvas
         id="game-canvas"
         width="960"
@@ -19,7 +42,7 @@
       >
         Your browser does not support HTML canvas.
       </canvas>
-      <p class="controls">Click the brass gear and rune lever to operate the mechanisms <span aria-hidden="true">·</span> Space: pause <span aria-hidden="true">·</span> R: reset</p>
+      <p class="controls">Click the brass gear and rune lever to operate the mechanisms <span aria-hidden="true">·</span> Space: pause/resume <span aria-hidden="true">·</span> R: reset</p>
     </main>
   </body>
 </html>

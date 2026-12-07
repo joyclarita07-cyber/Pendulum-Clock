@@ -64,9 +64,9 @@
     isComplete: false,
     isGameOver: false,
     selectedPendulumIndex: 0,
-    phaseAdjustments: [0, 0, 0],
+    phaseAdjustments: [0, 0],
     swingSpeedMultiplier: 1,
-    inputFeedback: "Pendulum 1 selected · phase +0.00 rad",
+    inputFeedback: "Level 1: align the pair, then press Enter when HIT NOW appears",
     syncHoldSeconds: 0,
     syncMatched: false,
     syncWindowOpen: false,
@@ -130,9 +130,8 @@
   }
 
   const pendulumSprites = [
-    createPendulumSprite("pendulum-left", { x: 280, y: 198 }, "#67a99a", 176, 0.34, 0.08),
-    createPendulumSprite("pendulum-center", { x: 480, y: 198 }, "#d28c48", 185, -0.3, -0.12),
-    createPendulumSprite("pendulum-right", { x: 680, y: 198 }, "#67a99a", 194, 0.27, -0.1),
+    createPendulumSprite("pendulum-left", { x: 280, y: 198 }, "#67a99a", 176, -0.28, -0.1),
+    createPendulumSprite("pendulum-center", { x: 480, y: 198 }, "#d28c48", 185, -0.34, -0.1),
   ];
 
   const gearSprite = {
@@ -505,11 +504,10 @@
   }
 
   function applyGearImpulse() {
-    pendulumSprites.forEach((sprite, index) => {
-      const direction = index === 1 ? -1 : 1;
+    pendulumSprites.forEach((sprite) => {
       sprite.angularVelocity = Math.max(
         -MAX_ANGULAR_VELOCITY,
-        Math.min(MAX_ANGULAR_VELOCITY, sprite.angularVelocity + direction * 0.55),
+        Math.min(MAX_ANGULAR_VELOCITY, sprite.angularVelocity + 0.55),
       );
     });
   }
@@ -778,7 +776,7 @@
     };
     game.collisionContacts.clear();
     resetPendulums();
-    game.inputFeedback = "Pendulum 1 selected · phase +0.00 rad";
+    game.inputFeedback = "Level 1: align the pair, then press Enter when HIT NOW appears";
     updateHud();
   }
 
@@ -801,7 +799,7 @@
     hud.timerStat.classList.toggle("is-warning", game.timeRemaining <= 20);
 
     if (game.isComplete) {
-      hud.status.textContent = "Sanctum restored! Pendulums synchronized and bridge extended.";
+      hud.status.textContent = "Level 1 complete! The pair is synchronized and the bridge is open.";
     } else if (game.isGameOver) {
       hud.status.textContent = "Time expired. Restart to try again.";
     } else if (game.isPaused) {
@@ -913,8 +911,8 @@
     if (isArrowInput) event.preventDefault();
     if (game.isComplete || game.isGameOver || event.repeat) return;
 
-    const digitIndex = /^Digit([1-3])$/.exec(event.code);
-    if (digitIndex) {
+    const digitIndex = /^Digit([1-9])$/.exec(event.code);
+    if (digitIndex && Number(digitIndex[1]) <= pendulumSprites.length) {
       if (!canAcceptGameInput()) return;
       game.selectedPendulumIndex = Number(digitIndex[1]) - 1;
       const phase = game.phaseAdjustments[game.selectedPendulumIndex];
@@ -1017,7 +1015,41 @@
     context.fillText("THE CLOCKWORK SANCTUM", WIDTH / 2, 34);
     context.fillStyle = "#b9a783";
     context.font = "12px system-ui, sans-serif";
-    context.fillText("AN ANCIENT MECHANISM STIRS BENEATH THE STONE", WIDTH / 2, 57);
+    context.fillText("A TWO-PENDULUM CLOCKWORK TRIAL", WIDTH / 2, 57);
+  }
+
+  function drawLevelInstructions() {
+    context.fillStyle = "rgba(20, 25, 27, 0.9)";
+    context.fillRect(316, 74, 328, 106);
+    context.strokeStyle = "rgba(211, 168, 85, 0.75)";
+    context.lineWidth = 1;
+    context.strokeRect(316, 74, 328, 106);
+    context.textAlign = "left";
+    context.fillStyle = "#e7d09e";
+    context.font = "600 12px system-ui, sans-serif";
+    context.fillText("LEVEL 1 · BEGINNER", 330, 94);
+
+    const pairAligned = game.syncWindowOpen || game.syncMatched;
+    context.fillStyle = pairAligned ? "#9bc5a2" : "#f4d276";
+    context.font = "12px system-ui, sans-serif";
+    context.fillText("1  ALIGN BOTH PENDULUMS · SELECT 1/2, USE ←/→", 330, 116);
+
+    context.fillStyle = game.syncMatched
+      ? "#9bc5a2"
+      : game.syncWindowOpen
+        ? "#f4d276"
+        : "#b9a783";
+    context.fillText("2  PRESS ENTER WHEN THE TIMING WINDOW OPENS", 330, 138);
+
+    context.fillStyle = game.gearAwake ? "#9bc5a2" : "#b9a783";
+    context.font = "11px system-ui, sans-serif";
+    context.fillText(
+      game.gearAwake
+        ? "GEAR AWAKE · THE PAIR IS READY TO ALIGN"
+        : "WAKE THE GEAR WITH G OR A CENTER-PENDULUM IMPACT",
+      330,
+      160,
+    );
   }
 
   function drawArch(centerX, width, baseY) {
@@ -1140,7 +1172,7 @@
     drawBackdrop();
     drawArch(248, 220, 208);
     drawArch(480, 220, 208);
-    drawArch(712, 220, 208);
+    drawLevelInstructions();
 
     drawStone(92, 176, 776, 14, "#786445");
     drawStone(104, 190, 752, 9, "#3d3529");
@@ -1247,14 +1279,16 @@
     context.font = "13px system-ui, sans-serif";
     context.textAlign = "center";
     const footerMessage = game.syncWindowOpen
-      ? "SYNC WINDOW OPEN  •  PRESS ENTER NOW"
+      ? "STEP 2/2  •  TIMING WINDOW OPEN  •  PRESS ENTER"
       : game.isComplete
-        ? "PATHWAY OPEN  •  SANCTUM RESTORED"
+        ? "LEVEL 1 COMPLETE  •  THE BRIDGE IS OPEN"
         : game.bridgeExtended
           ? "BRIDGE EXTENDING  •  PATHWAY UNLOCKING"
           : game.syncMatched
             ? "RUNE LEVER UNLOCKED  •  PRESS L OR CLICK IT TO EXTEND THE BRIDGE"
-            : "CLICK THE BRASS GEAR TO WAKE THE PENDULUMS  •  SYNCHRONIZE TO UNLOCK THE RUNE LEVER";
+            : !game.gearAwake
+              ? "STEP 1/2  •  WAKE THE GEAR WITH G OR LET THE CENTER PENDULUM STRIKE IT"
+              : "STEP 1/2  •  ALIGN BOTH PENDULUMS, THEN WAIT FOR THE TIMING WINDOW";
     context.fillText(footerMessage, WIDTH / 2, 512);
 
     if (game.isPaused || game.isComplete || game.isGameOver) {
@@ -1263,7 +1297,7 @@
       context.fillStyle = "#f1dfb6";
       context.font = "600 30px system-ui, sans-serif";
       const message = game.isComplete
-        ? "SANCTUM RESTORED"
+        ? "LEVEL 1 COMPLETE"
         : game.isGameOver
           ? "TIME EXPIRED"
           : "PAUSED";

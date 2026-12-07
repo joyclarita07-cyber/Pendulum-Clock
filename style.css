@@ -1,0 +1,39 @@
+* {
+  box-sizing: border-box;
+}
+
+body {
+  min-height: 100vh;
+  margin: 0;
+  display: grid;
+  place-items: center;
+  background: #101923;
+  color: #eef4f3;
+  font-family: system-ui, sans-serif;
+}
+
+main {
+  width: min(960px, 100%);
+  padding: 24px;
+  text-align: center;
+}
+
+h1 {
+  margin: 0 0 16px;
+  font-size: clamp(1.4rem, 4vw, 2rem);
+  letter-spacing: 0.04em;
+}
+
+canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  border: 1px solid #536674;
+  background: #182630;
+}
+
+.controls {
+  margin: 12px 0 0;
+  color: #b7c8ce;
+  font-size: 0.9rem;
+}

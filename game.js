@@ -36,6 +36,11 @@
   const LEVEL_FOUR_SYNC_WINDOW_DURATION = 0.55;
   const LEVEL_FOUR_PERFECT_TIMING_TOLERANCE = 0.06;
   const LEVEL_FOUR_GOOD_TIMING_TOLERANCE = 0.18;
+  const LEVEL_FIVE_TARGET_TOLERANCE = 0.1;
+  const LEVEL_FIVE_SYNC_HOLD_DURATION = 0.04;
+  const LEVEL_FIVE_SYNC_WINDOW_DURATION = 0.38;
+  const LEVEL_FIVE_PERFECT_TIMING_TOLERANCE = 0.045;
+  const LEVEL_FIVE_GOOD_TIMING_TOLERANCE = 0.12;
   const TIMING_INPUT_COOLDOWN = 0.35;
   const PERFECT_SYNC_SCORE = 500;
   const GOOD_SYNC_SCORE = 300;
@@ -100,6 +105,7 @@
     syncStage: 0,
     rotatingPlatformsPowered: false,
     barrierCircuitPowered: false,
+    finalCoreActivated: false,
     alignmentTelemetry: {
       aligned: false,
       maxAngleDifference: 0,
@@ -178,6 +184,11 @@
       { armLength: 185, angle: -0.42, angularVelocity: -0.08, motionRate: 1 },
       { armLength: 198, angle: -0.34, angularVelocity: -0.06, motionRate: 1.18 },
     ],
+    5: [
+      { armLength: 166, angle: -0.48, angularVelocity: -0.1, motionRate: 0.78 },
+      { armLength: 186, angle: -0.4, angularVelocity: -0.08, motionRate: 1 },
+      { armLength: 204, angle: -0.32, angularVelocity: -0.06, motionRate: 1.22 },
+    ],
   };
 
   const levelTwoTargets = [
@@ -242,6 +253,32 @@
     speed: 1.08,
     radius: 12,
     collision: { type: "circle", x: 570, y: 250, radius: 12 },
+  }, {
+    id: "final-orb-left",
+    level: 5,
+    x: 370,
+    y: 300,
+    baseX: 370,
+    baseY: 300,
+    travel: 42,
+    verticalTravel: 30,
+    speed: 1.35,
+    phase: 0,
+    radius: 14,
+    collision: { type: "circle", x: 370, y: 300, radius: 14 },
+  }, {
+    id: "final-orb-right",
+    level: 5,
+    x: 590,
+    y: 300,
+    baseX: 590,
+    baseY: 300,
+    travel: 46,
+    verticalTravel: 34,
+    speed: 1.1,
+    phase: Math.PI,
+    radius: 14,
+    collision: { type: "circle", x: 590, y: 300, radius: 14 },
   }];
 
   const levelThreeTargets = [
@@ -257,6 +294,19 @@
   ];
 
   const levelFourStages = [
+    { label: "A+B", targetIndices: [0, 1] },
+    { label: "B+C", targetIndices: [1, 2] },
+    { label: "A+B+C", targetIndices: [0, 1, 2] },
+  ];
+
+  const levelFiveTargets = [
+    { id: "final-rune-left", pendulumIndex: 0, angle: 0, direction: 1, label: "A" },
+    { id: "final-rune-center", pendulumIndex: 1, angle: 0, direction: 1, label: "B" },
+    { id: "final-rune-right", pendulumIndex: 2, angle: 0, direction: 1, label: "C" },
+  ];
+
+  const levelFiveStages = [
+    { label: "A+C", targetIndices: [0, 2] },
     { label: "A+B", targetIndices: [0, 1] },
     { label: "B+C", targetIndices: [1, 2] },
     { label: "A+B+C", targetIndices: [0, 1, 2] },
@@ -301,7 +351,17 @@
     collision: { type: "circle", x: 890, y: 376, radius: 25 },
   };
 
-  const mechanismSprites = [gearSprite, relaySprite, leverSprite];
+  const finalCoreSprite = {
+    id: "final-core",
+    x: 832,
+    y: 376,
+    width: 52,
+    height: 52,
+    radius: 21,
+    collision: { type: "circle", x: 832, y: 376, radius: 28 },
+  };
+
+  const mechanismSprites = [gearSprite, relaySprite, leverSprite, finalCoreSprite];
 
   const obstacleSprites = [
     { id: "left-platform", x: 72, y: 432, width: 210, height: 34 },
@@ -338,26 +398,36 @@
       const stage = levelFourStages[Math.min(game.syncStage, levelFourStages.length - 1)];
       return stage.targetIndices.map((index) => levelFourTargets[index]);
     }
+    if (game.level === 5) {
+      const stage = levelFiveStages[Math.min(game.syncStage, levelFiveStages.length - 1)];
+      return stage.targetIndices.map((index) => levelFiveTargets[index]);
+    }
     return game.level === 3 ? levelThreeTargets : levelTwoTargets;
   }
 
+  function getCurrentLevelStages() {
+    return game.level === 5 ? levelFiveStages : levelFourStages;
+  }
+
   function getCurrentStageLabel() {
-    if (game.level === 4) {
-      return levelFourStages[getCurrentStageNumber() - 1].label;
+    if (game.level >= 4) {
+      return getCurrentLevelStages()[getCurrentStageNumber() - 1].label;
     }
     return "";
   }
 
   function getCurrentStageNumber() {
-    return Math.min(game.syncStage + 1, levelFourStages.length);
+    return Math.min(game.syncStage + 1, getCurrentLevelStages().length);
   }
 
   function getTargetTolerance() {
+    if (game.level === 5) return LEVEL_FIVE_TARGET_TOLERANCE;
     if (game.level === 4) return LEVEL_FOUR_TARGET_TOLERANCE;
     return game.level === 3 ? LEVEL_THREE_TARGET_TOLERANCE : LEVEL_TWO_TARGET_TOLERANCE;
   }
 
   function getMechanismCount() {
+    if (game.level === 5) return 6;
     if (game.level === 4) return 5;
     return game.level === 3 ? 3 : 2;
   }
@@ -390,7 +460,7 @@
 
   function updateMovingHazards() {
     movingHazards.forEach((hazard) => {
-      const time = game.elapsedSeconds * hazard.speed;
+      const time = game.elapsedSeconds * hazard.speed + (hazard.phase || 0);
       hazard.x = hazard.baseX + Math.sin(time) * hazard.travel;
       const verticalTravel = typeof hazard.verticalTravel === "number"
         ? hazard.verticalTravel
@@ -562,18 +632,21 @@
   }
 
   function getSyncHoldDuration() {
+    if (game.level === 5) return LEVEL_FIVE_SYNC_HOLD_DURATION;
     if (game.level === 4) return LEVEL_FOUR_SYNC_HOLD_DURATION;
     if (game.level === 3) return LEVEL_THREE_SYNC_HOLD_DURATION;
     return game.level === 2 ? LEVEL_TWO_SYNC_HOLD_DURATION : SYNC_HOLD_DURATION;
   }
 
   function getSyncWindowDuration() {
+    if (game.level === 5) return LEVEL_FIVE_SYNC_WINDOW_DURATION;
     if (game.level === 4) return LEVEL_FOUR_SYNC_WINDOW_DURATION;
     if (game.level === 3) return LEVEL_THREE_SYNC_WINDOW_DURATION;
     return game.level === 2 ? LEVEL_TWO_SYNC_WINDOW_DURATION : SYNC_WINDOW_DURATION;
   }
 
   function getPerfectTimingTolerance() {
+    if (game.level === 5) return LEVEL_FIVE_PERFECT_TIMING_TOLERANCE;
     if (game.level === 4) return LEVEL_FOUR_PERFECT_TIMING_TOLERANCE;
     if (game.level === 3) return LEVEL_THREE_PERFECT_TIMING_TOLERANCE;
     return game.level === 2
@@ -582,6 +655,7 @@
   }
 
   function getGoodTimingTolerance() {
+    if (game.level === 5) return LEVEL_FIVE_GOOD_TIMING_TOLERANCE;
     if (game.level === 4) return LEVEL_FOUR_GOOD_TIMING_TOLERANCE;
     if (game.level === 3) return LEVEL_THREE_GOOD_TIMING_TOLERANCE;
     return game.level === 2
@@ -720,23 +794,30 @@
     game.timingAttempts += 1;
     game.timingHits += 1;
     game.score += score;
-    if (game.level === 4) {
+    if (game.level >= 4) {
+      const stages = getCurrentLevelStages();
       game.syncStage += 1;
-      game.syncMatched = game.syncStage >= levelFourStages.length;
+      game.syncMatched = game.syncStage >= stages.length;
       game.advancedMechanismUnlocked = game.syncMatched;
       game.syncWindowOpen = false;
       game.syncHoldSeconds = 0;
       game.syncRequiresRearm = !game.syncMatched;
-      if (game.syncStage === 1) {
-        game.rotatingPlatformsPowered = true;
-        activateMechanism("rotating-platforms", true);
-      } else if (game.syncStage === 2) {
-        game.barrierCircuitPowered = true;
-        activateMechanism("barrier-circuit", true);
+      if (game.level === 4) {
+        if (game.syncStage === 1) {
+          game.rotatingPlatformsPowered = true;
+          activateMechanism("rotating-platforms", true);
+        } else if (game.syncStage === 2) {
+          game.barrierCircuitPowered = true;
+          activateMechanism("barrier-circuit", true);
+        }
+      } else {
+        activateMechanism(`resonance-stage-${game.syncStage}`, true);
       }
       game.inputFeedback = game.syncMatched
-        ? `${grade} timing · final stage complete · relay unlocked · +${score} points`
-        : `${grade} timing · stage ${game.syncStage}/3 complete · ${levelFourStages[game.syncStage].label} next · +${score} points`;
+        ? game.level === 5
+          ? `${grade} timing · all four stages complete · final core unlocked · +${score} points`
+          : `${grade} timing · final stage complete · relay unlocked · +${score} points`
+        : `${grade} timing · stage ${game.syncStage}/${stages.length} complete · ${stages[game.syncStage].label} next · +${score} points`;
       updateHud();
       return;
     }
@@ -757,7 +838,7 @@
     hud.syncStat.classList.toggle("is-window-open", game.syncWindowOpen);
     hud.syncProgress.setAttribute(
       "aria-label",
-      game.level === 4
+      game.level >= 4
         ? `Stage ${getCurrentStageNumber()} ${getCurrentStageLabel()} alignment progress`
         : game.level === 3
           ? "Triple target alignment progress"
@@ -783,7 +864,7 @@
     } else if (game.level >= 2 && game.syncHoldSeconds === 0 && !game.syncMatched) {
       hud.syncProgress.setAttribute(
         "aria-label",
-        game.level === 4
+        game.level >= 4
           ? `Stage ${getCurrentStageNumber()} ${getCurrentStageLabel()} alignment progress`
           : game.level === 3
             ? "Triple target alignment progress"
@@ -813,7 +894,7 @@
       hud.syncStatus.textContent = `ALIGNING ${progress}%`;
     } else if (game.level >= 3 && !areAllPendulumsTuned()) {
       hud.syncStatus.textContent = `TUNE ${getTunedPendulumCount()}/3`;
-    } else if (game.level === 4) {
+    } else if (game.level >= 4) {
       const alignedLabels = getAlignedTargets().map((target) => target.label).join("+");
       hud.syncStatus.textContent = `S${getCurrentStageNumber()} ${alignedLabels || "--"} ${getAlignedTargetCount()}/${getLevelTargets().length}`;
     } else if (game.level === 3) {
@@ -1149,10 +1230,14 @@
       ...rotatingPlatformGeometry,
     ];
 
-    game.collisionGeometry.mechanisms = mechanismSprites.map((sprite) => ({
-      id: sprite.id,
-      ...sprite.collision,
-    }));
+    game.collisionGeometry.mechanisms = mechanismSprites
+      .filter((sprite) => game.level === 5
+        ? sprite.id === "gear" || sprite.id === "final-core"
+        : sprite.id !== "final-core")
+      .map((sprite) => ({
+        id: sprite.id,
+        ...sprite.collision,
+      }));
 
     game.collisionGeometry.pendulums = getActivePendulums().map((sprite, index) => {
       const pose = pendulumPoses[index];
@@ -1198,6 +1283,7 @@
     game.syncStage = 0;
     game.rotatingPlatformsPowered = false;
     game.barrierCircuitPowered = false;
+    game.finalCoreActivated = false;
     game.isComplete = false;
     game.isGameOver = false;
     game.selectedPendulumIndex = 0;
@@ -1226,9 +1312,11 @@
     updateMovingHazards();
     updateRotatingPlatforms();
     updateTimedBarriers();
-    game.inputFeedback = game.level === 4
-      ? "Level 4: tune each pendulum, then synchronize A+B, B+C, and all three"
-      : game.level === 3
+    game.inputFeedback = game.level === 5
+      ? "Level 5: tune all three pendulums, clear four synchronization stages, then activate the final core"
+      : game.level === 4
+        ? "Level 4: tune each pendulum, then synchronize A+B, B+C, and all three"
+        : game.level === 3
         ? "Level 3: adjust the phase of each pendulum, align the runes, then hit Enter precisely"
         : game.level === 2
           ? "Level 2: align both rune targets together, then hit Enter precisely"
@@ -1246,11 +1334,13 @@
   function updateHud() {
     updateSynchronizationHud();
     updateTimingHud();
-    const progress = Number(game.gearAwake)
-      + Number(game.rotatingPlatformsPowered)
-      + Number(game.barrierCircuitPowered)
-      + Number(game.relayEngaged)
-      + Number(game.bridgeExtended);
+    const progress = game.level === 5
+      ? Number(game.gearAwake) + game.syncStage + Number(game.finalCoreActivated)
+      : Number(game.gearAwake)
+        + Number(game.rotatingPlatformsPowered)
+        + Number(game.barrierCircuitPowered)
+        + Number(game.relayEngaged)
+        + Number(game.bridgeExtended);
     hud.level.textContent = String(game.level).padStart(2, "0");
     hud.score.textContent = String(game.score);
     hud.timer.textContent = formatTime(game.timeRemaining);
@@ -1258,19 +1348,23 @@
     hud.progress.value = progress;
     hud.progressText.textContent = `${progress} / ${getMechanismCount()}`;
     hud.timerStat.classList.toggle("is-warning", game.timeRemaining <= 20);
-    hud.nextLevelButton.hidden = !(game.level < 4 && game.isComplete);
-    hud.controls.textContent = game.level === 4
-      ? "Level 4: sync A+B, then B+C, then all three · Enter: stage timing · 1–3: select · ←/→: phase · ↑/↓: speed · G: gear · E: relay · L: gate · Space: pause · R: restart"
-      : game.level === 3
+    hud.nextLevelButton.hidden = !(game.level < 5 && game.isComplete);
+    hud.controls.textContent = game.level === 5
+      ? "Level 5: clear A+C, A+B, B+C, then all three · Enter: narrow timing window · 1–3: select · ←/→: phase · ↑/↓: speed · G: gear · F: final core · Space: pause · R: restart"
+      : game.level === 4
+        ? "Level 4: sync A+B, then B+C, then all three · Enter: stage timing · 1–3: select · ←/→: phase · ↑/↓: speed · G: gear · E: relay · L: gate · Space: pause · R: restart"
+        : game.level === 3
         ? "Level 3: tune each pendulum, then align all three runes · Enter: precision timing · 1–3: select · ←/→: phase · ↑/↓: speed · G: gear · E: relay · L: twin gate · Space: pause · R: restart"
         : game.level === 2
           ? "Level 2: align both rune targets at once and avoid the moving hazard · Enter: precision timing · 1–2: select pendulum · ←/→: phase · ↑/↓: swing speed · G/L: mechanisms · Space: pause · R: restart"
           : "Level 1: align the pair, then press Enter on HIT NOW · 1–2: select pendulum · ←/→: phase · ↑/↓: swing speed · G/L: mechanisms · Space: pause · R: restart";
     canvas.setAttribute(
       "aria-label",
-      game.level === 4
-        ? "Level 4 multi-stage puzzle with three pendulums, rotating platforms, timed barriers, shifting hazards, and linked mechanisms. Adjust each pendulum's phase, synchronize groups A+B, then B+C, then all three; press Enter during each timing window. Activate the powered relay with E and the final gate with L. Press 1, 2, or 3 to select pendulums, Left and Right arrows to adjust phase, Up and Down arrows to adjust swing speed, G to operate the gear, Space to pause, and R to restart."
-        : game.level === 3
+      game.level === 5
+        ? "Level 5 ultimate puzzle with three distinct pendulum rhythms, four sequential simultaneous synchronization targets, moving hazards, narrow timing windows, and a final core. Tune every pendulum, synchronize A+C, then A+B, B+C, and all three together. Press Enter during each narrow timing window, then activate the final core with F. Press 1, 2, or 3 to select a pendulum, Left and Right arrows to adjust phase, Up and Down arrows to adjust swing speed, G to wake the gear, Space to pause, and R to restart."
+        : game.level === 4
+          ? "Level 4 multi-stage puzzle with three pendulums, rotating platforms, timed barriers, shifting hazards, and linked mechanisms. Adjust each pendulum's phase, synchronize groups A+B, then B+C, then all three; press Enter during each timing window. Activate the powered relay with E and the final gate with L. Press 1, 2, or 3 to select pendulums, Left and Right arrows to adjust phase, Up and Down arrows to adjust swing speed, G to operate the gear, Space to pause, and R to restart."
+          : game.level === 3
           ? "Level 3 master puzzle with three pendulums moving at different rhythms, three rune targets, two moving hazards, and linked gear, relay, and twin gate mechanisms. Adjust the phase of each pendulum, align all three runes at the same time, and press Enter during the precision timing window. Then engage the relay with E and open the twin gate with L. Press 1, 2, or 3 to select a pendulum, Left and Right arrows to adjust phase, Up and Down arrows to adjust swing speed, G to operate the gear, Space to pause, and R to restart."
           : game.level === 2
             ? "Level 2 advanced puzzle with two pendulums moving at different speeds, two rune targets, a moving hazard, a gear, and an advanced lever. Align both pendulums with their separate rune targets at the same time, hold the alignment, then press Enter during the precision timing window. Avoid the moving sweeper. Press 1 or 2 to select a pendulum, Left and Right arrows to adjust phase, Up and Down arrows to adjust swing speed, click or press G/L to operate mechanisms, Space to pause, and R to restart."
@@ -1278,9 +1372,11 @@
     );
 
     if (game.isComplete) {
-      hud.status.textContent = game.level === 4
-        ? "Level 4 complete! All three synchronization stages and linked mechanisms are complete."
-        : game.level === 3
+      hud.status.textContent = game.level === 5
+        ? "Level 5 complete! All four synchronization stages are clear and the final core is activated."
+        : game.level === 4
+          ? "Level 4 complete! All three synchronization stages and linked mechanisms are complete."
+          : game.level === 3
           ? "Level 3 complete! All three pendulums are synchronized and the linked mechanisms are open."
           : game.level === 2
             ? "Level 2 complete! Both targets aligned and the advanced mechanism is open."
@@ -1306,10 +1402,14 @@
 
   function isMechanismAvailable(object) {
     if (object.id === "gear") return !game.syncMatched;
-    if (object.id === "relay") {
-      return game.level >= 3 && game.syncMatched && !game.relayEngaged;
+    if (object.id === "final-core") {
+      return game.level === 5 && game.syncMatched && !game.finalCoreActivated;
     }
-    return game.syncMatched
+    if (object.id === "relay") {
+      return game.level >= 3 && game.level < 5 && game.syncMatched && !game.relayEngaged;
+    }
+    return game.level < 5
+      && game.syncMatched
       && !game.bridgeExtended
       && (game.level < 3 || game.relayEngaged);
   }
@@ -1330,17 +1430,20 @@
       && game.bridgeExtended
       && game.syncMatched
       && (game.level < 2 || game.advancedMechanismUnlocked)
-      && (game.level < 3 || game.relayEngaged)
+      && (game.level < 3 || game.level === 5 || game.relayEngaged)
       && (game.level !== 4 || (
         game.rotatingPlatformsPowered
         && game.barrierCircuitPowered
       ))
+      && (game.level !== 5 || game.finalCoreActivated)
       && game.bridgeProgress >= 1
     ) {
       game.isComplete = true;
-      game.inputFeedback = game.level === 4
-        ? "All synchronization stages complete · pathway unlocked"
-        : game.level === 3
+      game.inputFeedback = game.level === 5
+        ? "Final core engaged · ultimate pathway unlocked"
+        : game.level === 4
+          ? "All synchronization stages complete · pathway unlocked"
+          : game.level === 3
           ? "Linked gate mechanism open"
           : game.level === 2
             ? "Advanced mechanism open"
@@ -1361,7 +1464,24 @@
       if (game.gearAwake) applyGearImpulse();
       activateMechanism(id, game.gearAwake);
       setInputFeedback(`Gear ${game.gearAwake ? "engaged" : "disengaged"}`);
+    } else if (id === "final-core") {
+      if (game.level !== 5 || !game.syncMatched) {
+        setInputFeedback("Clear all four synchronization stages to unlock the final core");
+        return;
+      }
+      if (game.finalCoreActivated) {
+        setInputFeedback("Final core is already active · pathway extending");
+        return;
+      }
+      game.finalCoreActivated = true;
+      game.bridgeExtended = true;
+      activateMechanism(id, true);
+      setInputFeedback("Final core activated · bridge extending");
     } else if (id === "relay") {
+      if (game.level === 5) {
+        setInputFeedback("Activate the final core with F");
+        return;
+      }
       if (game.level < 3 || !game.syncMatched) {
         setInputFeedback(game.level === 4
           ? "Complete all three synchronization stages to unlock the relay"
@@ -1378,6 +1498,10 @@
         ? "Relay engaged · final gate unlocked"
         : "Relay engaged · twin gate unlocked");
     } else if (id === "lever") {
+      if (game.level === 5) {
+        setInputFeedback("Activate the final core with F");
+        return;
+      }
       if (!game.syncMatched) {
         setInputFeedback("Synchronize the pendulums to unlock the bridge lever");
         return;
@@ -1472,6 +1596,11 @@
 
     if (event.code === "KeyE") {
       toggleMechanism("relay");
+      return;
+    }
+
+    if (event.code === "KeyF") {
+      toggleMechanism("final-core");
     }
   }
 
@@ -1516,7 +1645,7 @@
   });
 
   hud.nextLevelButton.addEventListener("click", () => {
-    if (game.level >= 4 || !game.isComplete) return;
+    if (game.level >= 5 || !game.isComplete) return;
     game.level += 1;
     resetGame();
     canvas.focus();
@@ -1561,9 +1690,11 @@
     context.font = "12px system-ui, sans-serif";
     context.fillText(
       game.level >= 3
-        ? game.level === 4
-          ? "THE FOURTH CLOCKWORK TRIAL"
-          : "A THREE-PENDULUM CLOCKWORK TRIAL"
+        ? game.level === 5
+          ? "THE FINAL CLOCKWORK TRIAL"
+          : game.level === 4
+            ? "THE FOURTH CLOCKWORK TRIAL"
+            : "A THREE-PENDULUM CLOCKWORK TRIAL"
         : "A TWO-PENDULUM CLOCKWORK TRIAL",
       WIDTH / 2,
       57,
@@ -1580,16 +1711,42 @@
     context.fillStyle = "#e7d09e";
     context.font = "600 12px system-ui, sans-serif";
     context.fillText(
-      game.level === 3
-        ? "LEVEL 3 · MASTER"
-        : game.level === 2
-          ? "LEVEL 2 · ADVANCED"
-          : "LEVEL 1 · BEGINNER",
+      game.level === 5
+        ? "LEVEL 5 · ULTIMATE"
+        : game.level === 4
+          ? "LEVEL 4 · FINAL"
+          : game.level === 3
+            ? "LEVEL 3 · MASTER"
+            : game.level === 2
+              ? "LEVEL 2 · ADVANCED"
+              : "LEVEL 1 · BEGINNER",
       330,
       94,
     );
 
     context.font = "12px system-ui, sans-serif";
+    if (game.level === 5) {
+      const stage = getCurrentStageNumber();
+      context.fillStyle = game.syncMatched ? "#9bc5a2" : "#f4d276";
+      context.fillText(
+        `STAGE ${stage}/4 · SYNC ${getCurrentStageLabel()}`,
+        330,
+        116,
+      );
+      context.fillStyle = game.syncMatched ? "#9bc5a2" : game.syncWindowOpen ? "#f4d276" : "#b9a783";
+      context.fillText(
+        game.syncMatched
+          ? "ALL STAGES CLEAR · PRESS F TO IGNITE THE CORE"
+          : "NARROW TIMING WINDOW · PRESS ENTER ON FLASH",
+        330,
+        138,
+      );
+      context.fillStyle = "#d68c70";
+      context.font = "11px system-ui, sans-serif";
+      context.fillText("THREE DISTINCT RHYTHMS · DODGE BOTH MOVING ORBS", 330, 160);
+      return;
+    }
+
     if (game.level === 4) {
       const stage = getCurrentStageNumber();
       context.fillStyle = game.syncMatched ? "#9bc5a2" : "#f4d276";
@@ -1728,7 +1885,7 @@
   }
 
   function drawRelay() {
-    if (game.level < 3) return;
+    if (game.level < 3 || game.level === 5) return;
 
     drawGear(
       relaySprite,
@@ -1747,6 +1904,51 @@
         relaySprite.x,
         relaySprite.y,
         relaySprite.collision.radius + 5 + Math.sin(game.elapsedSeconds * 5) * 2,
+        0,
+        Math.PI * 2,
+      );
+      context.stroke();
+    }
+  }
+
+  function drawFinalCore() {
+    if (game.level !== 5) return;
+
+    const color = game.finalCoreActivated
+      ? "#9bc5a2"
+      : game.syncMatched
+        ? "#e4bd63"
+        : "#7f8277";
+    drawGear(
+      finalCoreSprite,
+      game.elapsedSeconds * (game.finalCoreActivated ? 1.2 : 0.3),
+      color,
+    );
+    context.fillStyle = game.finalCoreActivated ? "#9bc5a2" : "#b9a783";
+    context.font = "600 9px system-ui, sans-serif";
+    context.textAlign = "center";
+    context.fillText("FINAL CORE · F", finalCoreSprite.x, finalCoreSprite.y - 31);
+    if (game.syncMatched && !game.finalCoreActivated) {
+      context.strokeStyle = "rgba(244, 210, 118, 0.72)";
+      context.lineWidth = 2;
+      context.beginPath();
+      context.arc(
+        finalCoreSprite.x,
+        finalCoreSprite.y,
+        finalCoreSprite.collision.radius + 5 + Math.sin(game.elapsedSeconds * 5) * 2,
+        0,
+        Math.PI * 2,
+      );
+      context.stroke();
+    }
+    if (game.hoveredObject === "final-core") {
+      context.strokeStyle = "#f0d892";
+      context.lineWidth = 2;
+      context.beginPath();
+      context.arc(
+        finalCoreSprite.x,
+        finalCoreSprite.y,
+        finalCoreSprite.collision.radius + 8,
         0,
         Math.PI * 2,
       );
@@ -1983,56 +2185,60 @@
 
     drawRelay();
     drawStone(805, 402, 54, 30, "#76603e");
-    if (game.level >= 2) {
-      context.fillStyle = game.advancedMechanismUnlocked ? "#e4bd63" : "#b9a783";
-      context.font = "600 10px system-ui, sans-serif";
-      context.textAlign = "center";
-      context.fillText(
-        game.level === 4 ? "FINAL GATE · L" : "TWIN GATE",
-        leverSprite.x,
-        leverSprite.y - 31,
-      );
-    }
-    context.save();
-    context.translate(leverSprite.x, leverSprite.y + 5);
-    context.rotate(game.leverAngle);
-    context.strokeStyle = game.syncMatched ? "#e4bd63" : "#756b59";
-    context.lineWidth = 7;
-    context.lineCap = "round";
-    context.beginPath();
-    context.moveTo(0, 14);
-    context.lineTo(0, -15);
-    context.stroke();
-    context.fillStyle = "#d4b670";
-    context.beginPath();
-    context.arc(0, -17, 7, 0, Math.PI * 2);
-    context.fill();
-    context.restore();
-    if (game.syncMatched && !game.bridgeExtended) {
-      context.strokeStyle = "rgba(244, 210, 118, 0.72)";
-      context.lineWidth = 2;
+    if (game.level === 5) {
+      drawFinalCore();
+    } else {
+      if (game.level >= 2) {
+        context.fillStyle = game.advancedMechanismUnlocked ? "#e4bd63" : "#b9a783";
+        context.font = "600 10px system-ui, sans-serif";
+        context.textAlign = "center";
+        context.fillText(
+          game.level === 4 ? "FINAL GATE · L" : "TWIN GATE",
+          leverSprite.x,
+          leverSprite.y - 31,
+        );
+      }
+      context.save();
+      context.translate(leverSprite.x, leverSprite.y + 5);
+      context.rotate(game.leverAngle);
+      context.strokeStyle = game.syncMatched ? "#e4bd63" : "#756b59";
+      context.lineWidth = 7;
+      context.lineCap = "round";
       context.beginPath();
-      context.arc(
-        leverSprite.x,
-        leverSprite.y,
-        leverSprite.collision.radius + 5 + Math.sin(game.elapsedSeconds * 5) * 2,
-        0,
-        Math.PI * 2,
-      );
+      context.moveTo(0, 14);
+      context.lineTo(0, -15);
       context.stroke();
-    }
-    if (game.hoveredObject === "lever") {
-      context.strokeStyle = "#f0d892";
-      context.lineWidth = 2;
+      context.fillStyle = "#d4b670";
       context.beginPath();
-      context.arc(
-        leverSprite.x,
-        leverSprite.y,
-        leverSprite.collision.radius + 8,
-        0,
-        Math.PI * 2,
-      );
-      context.stroke();
+      context.arc(0, -17, 7, 0, Math.PI * 2);
+      context.fill();
+      context.restore();
+      if (game.syncMatched && !game.bridgeExtended) {
+        context.strokeStyle = "rgba(244, 210, 118, 0.72)";
+        context.lineWidth = 2;
+        context.beginPath();
+        context.arc(
+          leverSprite.x,
+          leverSprite.y,
+          leverSprite.collision.radius + 5 + Math.sin(game.elapsedSeconds * 5) * 2,
+          0,
+          Math.PI * 2,
+        );
+        context.stroke();
+      }
+      if (game.hoveredObject === "lever") {
+        context.strokeStyle = "#f0d892";
+        context.lineWidth = 2;
+        context.beginPath();
+        context.arc(
+          leverSprite.x,
+          leverSprite.y,
+          leverSprite.collision.radius + 8,
+          0,
+          Math.PI * 2,
+        );
+        context.stroke();
+      }
     }
 
     context.fillStyle = "#241f1a";
@@ -2041,35 +2247,41 @@
     context.font = "13px system-ui, sans-serif";
     context.textAlign = "center";
     const footerMessage = game.isComplete
-      ? game.level === 4
-        ? "LEVEL 4 COMPLETE  •  ALL THREE SYNCHRONIZATION STAGES CLEARED"
-        : game.level === 3
-          ? "LEVEL 3 COMPLETE  •  LINKED CLOCKWORK GATE OPEN"
-          : game.level === 2
-            ? "LEVEL 2 COMPLETE  •  ADVANCED TWIN GATE OPEN"
-            : "LEVEL 1 COMPLETE  •  THE BRIDGE IS OPEN"
+      ? game.level === 5
+        ? "LEVEL 5 COMPLETE  •  THE FINAL CLOCKWORK CORE IS ACTIVE"
+        : game.level === 4
+          ? "LEVEL 4 COMPLETE  •  ALL THREE SYNCHRONIZATION STAGES CLEARED"
+          : game.level === 3
+            ? "LEVEL 3 COMPLETE  •  LINKED CLOCKWORK GATE OPEN"
+            : game.level === 2
+              ? "LEVEL 2 COMPLETE  •  ADVANCED TWIN GATE OPEN"
+              : "LEVEL 1 COMPLETE  •  THE BRIDGE IS OPEN"
       : game.bridgeExtended
         ? "MECHANISM EXTENDING  •  PATHWAY UNLOCKING"
         : game.syncMatched
-          ? game.level >= 3
-            ? game.relayEngaged
-              ? game.level === 4
-                ? "ALL STAGES LINKED  •  PRESS L TO OPEN THE FINAL GATE"
-                : "RELAY LINKED  •  PRESS L TO OPEN THE TWIN GATE"
-              : "SYNC COMPLETE  •  PRESS E TO ENGAGE THE RELAY"
+          ? game.level === 5
+            ? "ALL FOUR STAGES CLEAR  •  PRESS F TO ACTIVATE THE FINAL CORE"
+            : game.level >= 3
+              ? game.relayEngaged
+                ? game.level === 4
+                  ? "ALL STAGES LINKED  •  PRESS L TO OPEN THE FINAL GATE"
+                  : "RELAY LINKED  •  PRESS L TO OPEN THE TWIN GATE"
+                : "SYNC COMPLETE  •  PRESS E TO ENGAGE THE RELAY"
             : game.level === 2
               ? "ADVANCED TWIN GATE UNLOCKED  •  PRESS L TO OPEN IT"
               : "RUNE LEVER UNLOCKED  •  PRESS L OR CLICK IT TO EXTEND THE BRIDGE"
           : game.syncWindowOpen
             ? game.level >= 2
-              ? game.level === 4
-                ? `STAGE ${game.syncStage + 1}/3 · SYNC ${getCurrentStageLabel()} · PRESS ENTER`
+              ? game.level >= 4
+                ? `STAGE ${game.syncStage + 1}/${getCurrentLevelStages().length} · SYNC ${getCurrentStageLabel()} · PRESS ENTER`
                 : game.level === 3
                   ? "TRIPLE RUNE WINDOW OPEN  •  PRESS ENTER PRECISELY"
                   : "DUAL TARGET WINDOW OPEN  •  PRESS ENTER PRECISELY"
               : "STEP 2/2  •  TIMING WINDOW OPEN  •  PRESS ENTER"
-            : game.level === 4
-              ? `LEVEL 4 · STAGE ${Math.min(game.syncStage + 1, 3)}/3 · TUNE AND SYNCHRONIZE ${getCurrentStageLabel()}`
+            : game.level === 5
+              ? `LEVEL 5 · STAGE ${Math.min(game.syncStage + 1, levelFiveStages.length)}/4 · SYNC ${getCurrentStageLabel()}`
+              : game.level === 4
+                ? `LEVEL 4 · STAGE ${Math.min(game.syncStage + 1, levelFourStages.length)}/3 · TUNE AND SYNCHRONIZE ${getCurrentStageLabel()}`
               : game.level === 3
                 ? "LEVEL 3  •  ADJUST THREE RHYTHMS  •  ALIGN ALL RUNES  •  AVOID BOTH SWEEPERS"
                 : game.level === 2

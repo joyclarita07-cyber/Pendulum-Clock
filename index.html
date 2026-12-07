@@ -30,9 +30,16 @@
           </div>
           <progress id="mechanism-progress" max="2" value="0" aria-label="Mechanism progress"></progress>
         </div>
+        <div class="hud-stat sync-stat">
+          <div class="progress-heading">
+            <span class="hud-label">Synchronization</span>
+            <strong id="sync-status">LOCKED</strong>
+          </div>
+          <progress id="sync-progress" max="0.25" value="0" aria-label="Synchronization hold progress"></progress>
+        </div>
         <button class="restart-button" id="restart-button" type="button">Restart</button>
       </section>
-      <p class="game-status" id="game-status" aria-live="polite">Activate both mechanisms before time runs out.</p>
+      <p class="game-status" id="game-status" aria-live="polite">Engage the gear, align pendulum angles and swing direction, then extend the bridge.</p>
       <canvas
         id="game-canvas"
         width="960"

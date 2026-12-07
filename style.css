@@ -26,7 +26,7 @@ h1 {
 
 .hud {
   display: grid;
-  grid-template-columns: repeat(3, minmax(82px, 0.8fr)) minmax(150px, 1.5fr) auto;
+  grid-template-columns: repeat(3, minmax(70px, 0.7fr)) repeat(2, minmax(130px, 1.15fr)) auto;
   gap: 10px;
   margin-bottom: 10px;
   text-align: left;
@@ -157,7 +157,8 @@ canvas {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
-  .progress-stat {
+  .progress-stat,
+  .sync-stat {
     grid-column: span 2;
   }
 

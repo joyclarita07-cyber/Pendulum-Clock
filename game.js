@@ -16,6 +16,11 @@
   const MAX_SWING_SPEED = 2;
   const SWING_SPEED_STEP = 0.1;
   const MAX_ANGULAR_VELOCITY = 1.8;
+  const SYNC_ANGLE_TOLERANCE = 0.12;
+  const SYNC_VELOCITY_TOLERANCE = 0.2;
+  const MIN_SYNC_VELOCITY = 0.06;
+  const SYNC_HOLD_DURATION = 0.25;
+  const SYNC_SCORE = 500;
   const canvas = document.getElementById("game-canvas");
   const context = canvas.getContext("2d");
   const hud = {
@@ -25,6 +30,8 @@
     timerStat: document.getElementById("timer-stat"),
     progress: document.getElementById("mechanism-progress"),
     progressText: document.getElementById("mechanism-progress-text"),
+    syncProgress: document.getElementById("sync-progress"),
+    syncStatus: document.getElementById("sync-status"),
     status: document.getElementById("game-status"),
     restartButton: document.getElementById("restart-button"),
   };
@@ -50,6 +57,13 @@
     phaseAdjustments: [0, 0, 0],
     swingSpeedMultiplier: 1,
     inputFeedback: "Pendulum 1 selected · phase +0.00 rad",
+    syncHoldSeconds: 0,
+    syncMatched: false,
+    alignmentTelemetry: {
+      aligned: false,
+      maxAngleDifference: 0,
+      maxVelocityDifference: 0,
+    },
     collisionGeometry: {
       platforms: [],
       mechanisms: [],
@@ -182,6 +196,93 @@
     physicsAccumulator = 0;
   }
 
+  function measurePendulumAlignment() {
+    const readings = pendulumSprites.map((sprite) => ({
+      angle: sprite.angle,
+      normalizedVelocity: sprite.angularVelocity / Math.sqrt(GRAVITY / sprite.armLength),
+    }));
+    let maxAngleDifference = 0;
+    let maxVelocityDifference = 0;
+    let movingTogether = true;
+
+    for (let first = 0; first < readings.length; first += 1) {
+      for (let second = first + 1; second < readings.length; second += 1) {
+        const firstReading = readings[first];
+        const secondReading = readings[second];
+        maxAngleDifference = Math.max(
+          maxAngleDifference,
+          Math.abs(firstReading.angle - secondReading.angle),
+        );
+        maxVelocityDifference = Math.max(
+          maxVelocityDifference,
+          Math.abs(firstReading.normalizedVelocity - secondReading.normalizedVelocity),
+        );
+        if (
+          Math.sign(firstReading.normalizedVelocity) !== Math.sign(secondReading.normalizedVelocity)
+          || Math.abs(firstReading.normalizedVelocity) < MIN_SYNC_VELOCITY
+          || Math.abs(secondReading.normalizedVelocity) < MIN_SYNC_VELOCITY
+        ) {
+          movingTogether = false;
+        }
+      }
+    }
+
+    const aligned = (
+      maxAngleDifference <= SYNC_ANGLE_TOLERANCE
+      && maxVelocityDifference <= SYNC_VELOCITY_TOLERANCE
+      && movingTogether
+    );
+    game.alignmentTelemetry = {
+      aligned,
+      maxAngleDifference,
+      maxVelocityDifference,
+    };
+    return aligned;
+  }
+
+  function updateSynchronization(deltaSeconds) {
+    if (game.syncMatched) return;
+
+    const aligned = measurePendulumAlignment();
+    if (game.gearAwake && aligned) {
+      game.syncHoldSeconds = Math.min(
+        SYNC_HOLD_DURATION,
+        game.syncHoldSeconds + deltaSeconds,
+      );
+      if (game.syncHoldSeconds >= SYNC_HOLD_DURATION) {
+        game.syncMatched = true;
+        game.score += SYNC_SCORE;
+        game.inputFeedback = `Pendulums synchronized · +${SYNC_SCORE} points`;
+        checkLevelCompletion();
+        updateHud();
+      }
+    } else {
+      game.syncHoldSeconds = 0;
+    }
+
+    updateSynchronizationHud();
+  }
+
+  function updateSynchronizationHud() {
+    hud.syncProgress.max = SYNC_HOLD_DURATION;
+    hud.syncProgress.value = game.syncMatched
+      ? SYNC_HOLD_DURATION
+      : game.syncHoldSeconds;
+
+    if (game.syncMatched) {
+      hud.syncStatus.textContent = "MATCHED";
+    } else if (game.isGameOver) {
+      hud.syncStatus.textContent = "MISSED";
+    } else if (!game.gearAwake) {
+      hud.syncStatus.textContent = "LOCKED";
+    } else if (game.syncHoldSeconds > 0) {
+      const progress = Math.floor((game.syncHoldSeconds / SYNC_HOLD_DURATION) * 100);
+      hud.syncStatus.textContent = `ALIGNING ${progress}%`;
+    } else {
+      hud.syncStatus.textContent = "SEEKING";
+    }
+  }
+
   function adjustPendulumPhase(direction) {
     if (!canAcceptGameInput()) return;
 
@@ -302,6 +403,13 @@
     game.selectedPendulumIndex = 0;
     game.phaseAdjustments.fill(0);
     game.swingSpeedMultiplier = 1;
+    game.syncHoldSeconds = 0;
+    game.syncMatched = false;
+    game.alignmentTelemetry = {
+      aligned: false,
+      maxAngleDifference: 0,
+      maxVelocityDifference: 0,
+    };
     resetPendulums();
     game.inputFeedback = "Pendulum 1 selected · phase +0.00 rad";
     updateHud();
@@ -315,6 +423,7 @@
   }
 
   function updateHud() {
+    updateSynchronizationHud();
     const progress = Number(game.gearAwake) + Number(game.bridgeExtended);
     hud.level.textContent = String(LEVEL).padStart(2, "0");
     hud.score.textContent = String(game.score);
@@ -324,13 +433,14 @@
     hud.timerStat.classList.toggle("is-warning", game.timeRemaining <= 20);
 
     if (game.isComplete) {
-      hud.status.textContent = "Sanctum restored! Both mechanisms are active.";
+      hud.status.textContent = "Sanctum restored! Pendulums synchronized and bridge extended.";
     } else if (game.isGameOver) {
       hud.status.textContent = "Time expired. Restart to try again.";
     } else if (game.isPaused) {
       hud.status.textContent = "Paused. Press Space to resume.";
     } else {
-      hud.status.textContent = game.inputFeedback || "Activate both mechanisms before time runs out.";
+      hud.status.textContent = game.inputFeedback
+        || "Engage the gear, align pendulum angles and swing direction, then extend the bridge.";
     }
   }
 
@@ -348,10 +458,14 @@
       game.activatedMechanisms.add(id);
       game.score += MECHANISM_SCORE;
     }
-    if (game.gearAwake && game.bridgeExtended) {
+    checkLevelCompletion();
+    updateHud();
+  }
+
+  function checkLevelCompletion() {
+    if (game.gearAwake && game.bridgeExtended && game.syncMatched) {
       game.isComplete = true;
     }
-    updateHud();
   }
 
   function toggleMechanism(id) {
@@ -722,6 +836,8 @@
       game.timeRemaining = Math.max(0, game.timeRemaining - deltaSeconds);
       if (game.timeRemaining === 0) {
         game.isGameOver = true;
+      } else {
+        updateSynchronization(deltaSeconds);
       }
       if (Math.ceil(game.timeRemaining) !== displayedTimeBeforeUpdate || game.isGameOver) {
         updateHud();

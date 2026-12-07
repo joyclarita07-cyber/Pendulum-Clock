@@ -7,9 +7,15 @@
   const ROUND_DURATION = 90;
   const MECHANISM_COUNT = 2;
   const MECHANISM_SCORE = 100;
-  const MAX_PENDULUM_ANGLE = 0.52;
+  const MAX_PENDULUM_ANGLE = 0.85;
   const PHASE_STEP = 0.1;
   const MAX_PHASE_ADJUSTMENT = Math.PI;
+  const GRAVITY = 980;
+  const PHYSICS_STEP = 1 / 120;
+  const MIN_SWING_SPEED = 0.5;
+  const MAX_SWING_SPEED = 2;
+  const SWING_SPEED_STEP = 0.1;
+  const MAX_ANGULAR_VELOCITY = 1.8;
   const canvas = document.getElementById("game-canvas");
   const context = canvas.getContext("2d");
   const hud = {
@@ -42,6 +48,7 @@
     isGameOver: false,
     selectedPendulumIndex: 0,
     phaseAdjustments: [0, 0, 0],
+    swingSpeedMultiplier: 1,
     inputFeedback: "Pendulum 1 selected · phase +0.00 rad",
     collisionGeometry: {
       platforms: [],
@@ -50,8 +57,14 @@
     },
   };
 
-  function createPendulumSprite(id, pivot, phaseOffset, color) {
-    const armLength = 185;
+  function createPendulumSprite(
+    id,
+    pivot,
+    color,
+    armLength,
+    initialAngle,
+    initialAngularVelocity,
+  ) {
     const armWidth = 4;
     const bobRadius = 18;
     const pivotRadius = 9;
@@ -64,7 +77,12 @@
       armWidth,
       bobRadius,
       pivotRadius,
-      phaseOffset,
+      initialAngle,
+      initialAngularVelocity,
+      angle: initialAngle,
+      previousAngle: initialAngle,
+      angularVelocity: initialAngularVelocity,
+      damping: 0.02,
       color,
       dimensions: {
         width: Math.ceil(horizontalReach * 2),
@@ -78,9 +96,9 @@
   }
 
   const pendulumSprites = [
-    createPendulumSprite("pendulum-left", { x: 280, y: 198 }, 0, "#67a99a"),
-    createPendulumSprite("pendulum-center", { x: 480, y: 198 }, 0.68, "#d28c48"),
-    createPendulumSprite("pendulum-right", { x: 680, y: 198 }, 1.36, "#67a99a"),
+    createPendulumSprite("pendulum-left", { x: 280, y: 198 }, "#67a99a", 176, 0.34, 0.08),
+    createPendulumSprite("pendulum-center", { x: 480, y: 198 }, "#d28c48", 185, -0.3, -0.12),
+    createPendulumSprite("pendulum-right", { x: 680, y: 198 }, "#67a99a", 194, 0.27, -0.1),
   ];
 
   const gearSprite = {
@@ -128,16 +146,101 @@
     collision: { type: "rect", x: 574, y: 432, width: 112, height: 34 },
   };
 
+  let physicsAccumulator = 0;
+
+  function advancePendulum(sprite, duration) {
+    const steps = Math.max(1, Math.ceil(Math.abs(duration) / PHYSICS_STEP));
+    const stepDuration = duration / steps;
+
+    for (let step = 0; step < steps; step += 1) {
+      const angularAcceleration = (
+        -(GRAVITY / sprite.armLength) * Math.sin(sprite.angle)
+        - sprite.damping * sprite.angularVelocity
+      );
+      sprite.angularVelocity += angularAcceleration * stepDuration;
+      sprite.angle += sprite.angularVelocity * stepDuration;
+    }
+  }
+
+  function updatePendulumPhysics(deltaSeconds) {
+    physicsAccumulator += deltaSeconds * game.swingSpeedMultiplier;
+    while (physicsAccumulator >= PHYSICS_STEP) {
+      pendulumSprites.forEach((sprite) => {
+        sprite.previousAngle = sprite.angle;
+        advancePendulum(sprite, PHYSICS_STEP);
+      });
+      physicsAccumulator -= PHYSICS_STEP;
+    }
+  }
+
+  function resetPendulums() {
+    pendulumSprites.forEach((sprite) => {
+      sprite.angle = sprite.initialAngle;
+      sprite.previousAngle = sprite.initialAngle;
+      sprite.angularVelocity = sprite.initialAngularVelocity;
+    });
+    physicsAccumulator = 0;
+  }
+
+  function adjustPendulumPhase(direction) {
+    if (!canAcceptGameInput()) return;
+
+    const index = game.selectedPendulumIndex;
+    const adjustedPhase = game.phaseAdjustments[index] + direction * PHASE_STEP;
+    const boundedPhase = Math.max(
+      -MAX_PHASE_ADJUSTMENT,
+      Math.min(MAX_PHASE_ADJUSTMENT, adjustedPhase),
+    );
+    const displayedPhase = Number(boundedPhase.toFixed(2));
+
+    if (displayedPhase === game.phaseAdjustments[index]) {
+      setInputFeedback("Phase limit reached · use the opposite arrow to adjust");
+      return;
+    }
+
+    const sprite = pendulumSprites[index];
+    const phaseDelta = displayedPhase - game.phaseAdjustments[index];
+    const naturalFrequency = Math.sqrt(GRAVITY / sprite.armLength);
+    advancePendulum(sprite, phaseDelta / naturalFrequency);
+    sprite.previousAngle = sprite.angle;
+    game.phaseAdjustments[index] = displayedPhase;
+    setInputFeedback(`Pendulum ${index + 1} phase ${displayedPhase >= 0 ? "+" : ""}${displayedPhase.toFixed(2)} rad`);
+  }
+
+  function adjustSwingSpeed(direction) {
+    if (!canAcceptGameInput()) return;
+
+    const speed = Number((
+      game.swingSpeedMultiplier + direction * SWING_SPEED_STEP
+    ).toFixed(1));
+    const boundedSpeed = Math.max(MIN_SWING_SPEED, Math.min(MAX_SWING_SPEED, speed));
+    if (boundedSpeed === game.swingSpeedMultiplier) {
+      setInputFeedback("Swing speed limit reached · use the opposite arrow to adjust");
+      return;
+    }
+
+    game.swingSpeedMultiplier = boundedSpeed;
+    setInputFeedback(`Swing speed ${boundedSpeed.toFixed(1)}×`);
+  }
+
+  function applyGearImpulse() {
+    pendulumSprites.forEach((sprite, index) => {
+      const direction = index === 1 ? -1 : 1;
+      sprite.angularVelocity = Math.max(
+        -MAX_ANGULAR_VELOCITY,
+        Math.min(MAX_ANGULAR_VELOCITY, sprite.angularVelocity + direction * 0.55),
+      );
+    });
+  }
+
   function pointInsideCircle(x, y, circle) {
     return Math.hypot(x - circle.x, y - circle.y) <= circle.radius;
   }
 
-  function getPendulumPose(sprite, index) {
-    const speed = game.gearAwake ? 1.65 : 1.1;
-    const amplitude = game.gearAwake ? MAX_PENDULUM_ANGLE : 0.34;
-    const angle = Math.sin(
-      game.elapsedSeconds * speed + sprite.phaseOffset + game.phaseAdjustments[index],
-    ) * amplitude;
+  function getPendulumPose(sprite) {
+    const interpolation = physicsAccumulator / PHYSICS_STEP;
+    const angle = sprite.previousAngle
+      + (sprite.angle - sprite.previousAngle) * interpolation;
     const bob = {
       x: sprite.pivot.x + Math.sin(angle) * sprite.armLength,
       y: sprite.pivot.y + Math.cos(angle) * sprite.armLength,
@@ -198,6 +301,8 @@
     game.isGameOver = false;
     game.selectedPendulumIndex = 0;
     game.phaseAdjustments.fill(0);
+    game.swingSpeedMultiplier = 1;
+    resetPendulums();
     game.inputFeedback = "Pendulum 1 selected · phase +0.00 rad";
     updateHud();
   }
@@ -254,6 +359,7 @@
 
     if (id === "gear") {
       game.gearAwake = !game.gearAwake;
+      if (game.gearAwake) applyGearImpulse();
       activateMechanism(id, game.gearAwake);
       setInputFeedback(`Gear ${game.gearAwake ? "engaged" : "disengaged"}`);
     } else if (id === "lever") {
@@ -287,7 +393,9 @@
       return;
     }
 
-    const isArrowInput = event.code === "ArrowLeft" || event.code === "ArrowRight";
+    const isSpeedInput = event.code === "ArrowUp" || event.code === "ArrowDown";
+    const isPhaseInput = event.code === "ArrowLeft" || event.code === "ArrowRight";
+    const isArrowInput = isSpeedInput || isPhaseInput;
     if (isArrowInput) event.preventDefault();
     if (game.isComplete || game.isGameOver || event.repeat) return;
 
@@ -300,25 +408,13 @@
       return;
     }
 
-    if (isArrowInput) {
-      if (!canAcceptGameInput()) return;
+    if (isSpeedInput) {
+      adjustSwingSpeed(event.code === "ArrowUp" ? 1 : -1);
+      return;
+    }
 
-      const direction = event.code === "ArrowRight" ? 1 : -1;
-      const index = game.selectedPendulumIndex;
-      const adjustedPhase = game.phaseAdjustments[index] + direction * PHASE_STEP;
-      const boundedPhase = Math.max(
-        -MAX_PHASE_ADJUSTMENT,
-        Math.min(MAX_PHASE_ADJUSTMENT, adjustedPhase),
-      );
-      const displayedPhase = Number(boundedPhase.toFixed(2));
-
-      if (displayedPhase === game.phaseAdjustments[index]) {
-        setInputFeedback("Phase limit reached · use the opposite arrow to adjust");
-        return;
-      }
-
-      game.phaseAdjustments[index] = displayedPhase;
-      setInputFeedback(`Pendulum ${index + 1} phase ${displayedPhase >= 0 ? "+" : ""}${displayedPhase.toFixed(2)} rad`);
+    if (isPhaseInput) {
+      adjustPendulumPhase(event.code === "ArrowRight" ? 1 : -1);
       return;
     }
 
@@ -622,6 +718,7 @@
 
     if (!game.isPaused && !game.isComplete && !game.isGameOver) {
       game.elapsedSeconds += deltaSeconds;
+      updatePendulumPhysics(deltaSeconds);
       game.timeRemaining = Math.max(0, game.timeRemaining - deltaSeconds);
       if (game.timeRemaining === 0) {
         game.isGameOver = true;

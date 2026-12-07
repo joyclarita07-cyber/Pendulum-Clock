@@ -7,6 +7,7 @@
   const ROUND_DURATION = 90;
   const MECHANISM_COUNT = 2;
   const MECHANISM_SCORE = 100;
+  const MAX_PENDULUM_ANGLE = 0.52;
   const canvas = document.getElementById("game-canvas");
   const context = canvas.getContext("2d");
   const hud = {
@@ -37,12 +38,145 @@
     activatedMechanisms: new Set(),
     isComplete: false,
     isGameOver: false,
+    collisionGeometry: {
+      platforms: [],
+      mechanisms: [],
+      pendulums: [],
+    },
   };
 
-  const interactables = [
-    { id: "gear", x: 480, y: 416, radius: 34 },
-    { id: "lever", x: 832, y: 376, radius: 28 },
+  function createPendulumSprite(id, pivot, phaseOffset, color) {
+    const armLength = 185;
+    const armWidth = 4;
+    const bobRadius = 18;
+    const pivotRadius = 9;
+    const horizontalReach = armLength * Math.sin(MAX_PENDULUM_ANGLE) + bobRadius;
+
+    return {
+      id,
+      pivot,
+      armLength,
+      armWidth,
+      bobRadius,
+      pivotRadius,
+      phaseOffset,
+      color,
+      dimensions: {
+        width: Math.ceil(horizontalReach * 2),
+        height: armLength + bobRadius + pivotRadius,
+      },
+      collision: {
+        armRadius: armWidth / 2,
+        bobRadius,
+      },
+    };
+  }
+
+  const pendulumSprites = [
+    createPendulumSprite("pendulum-left", { x: 280, y: 198 }, 0, "#67a99a"),
+    createPendulumSprite("pendulum-center", { x: 480, y: 198 }, 0.68, "#d28c48"),
+    createPendulumSprite("pendulum-right", { x: 680, y: 198 }, 1.36, "#67a99a"),
   ];
+
+  const gearSprite = {
+    id: "gear",
+    x: 480,
+    y: 416,
+    width: 68,
+    height: 68,
+    radius: 27,
+    collision: { type: "circle", x: 480, y: 416, radius: 34 },
+  };
+
+  const leverSprite = {
+    id: "lever",
+    x: 832,
+    y: 376,
+    width: 56,
+    height: 56,
+    collision: { type: "circle", x: 832, y: 376, radius: 28 },
+  };
+
+  const mechanismSprites = [gearSprite, leverSprite];
+
+  const obstacleSprites = [
+    { id: "left-platform", x: 72, y: 432, width: 210, height: 34 },
+    { id: "center-platform", x: 348, y: 454, width: 264, height: 34 },
+    { id: "right-platform", x: 684, y: 432, width: 204, height: 34 },
+  ].map((sprite) => ({
+    ...sprite,
+    collision: {
+      type: "rect",
+      x: sprite.x,
+      y: sprite.y,
+      width: sprite.width,
+      height: sprite.height,
+    },
+  }));
+
+  const bridgeSprite = {
+    id: "bridge",
+    x: 574,
+    y: 432,
+    width: 112,
+    height: 34,
+    collision: { type: "rect", x: 574, y: 432, width: 112, height: 34 },
+  };
+
+  function pointInsideCircle(x, y, circle) {
+    return Math.hypot(x - circle.x, y - circle.y) <= circle.radius;
+  }
+
+  function getPendulumPose(sprite) {
+    const speed = game.gearAwake ? 1.65 : 1.1;
+    const amplitude = game.gearAwake ? MAX_PENDULUM_ANGLE : 0.34;
+    const angle = Math.sin(game.elapsedSeconds * speed + sprite.phaseOffset) * amplitude;
+    const bob = {
+      x: sprite.pivot.x + Math.sin(angle) * sprite.armLength,
+      y: sprite.pivot.y + Math.cos(angle) * sprite.armLength,
+    };
+
+    return { angle, bob };
+  }
+
+  function updateCollisionGeometry(pendulumPoses) {
+    game.collisionGeometry.platforms = obstacleSprites.map((sprite) => sprite.collision);
+    if (game.bridgeExtended) {
+      game.collisionGeometry.platforms.push(bridgeSprite.collision);
+    }
+
+    game.collisionGeometry.mechanisms = mechanismSprites.map((sprite) => ({
+      id: sprite.id,
+      ...sprite.collision,
+    }));
+
+    game.collisionGeometry.pendulums = pendulumSprites.map((sprite, index) => {
+      const pose = pendulumPoses[index];
+      return {
+        id: sprite.id,
+        pivot: {
+          type: "circle",
+          x: sprite.pivot.x,
+          y: sprite.pivot.y,
+          radius: sprite.pivotRadius,
+        },
+        arm: {
+          type: "capsule",
+          start: sprite.pivot,
+          end: pose.bob,
+          radius: sprite.collision.armRadius,
+        },
+        bob: {
+          type: "circle",
+          x: pose.bob.x,
+          y: pose.bob.y,
+          radius: sprite.collision.bobRadius,
+        },
+      };
+    });
+  }
+
+  const interactables = mechanismSprites;
 
   function resetGame() {
     game.elapsedSeconds = 0;
@@ -114,7 +248,7 @@
     const x = ((event.clientX - bounds.left) / bounds.width) * WIDTH;
     const y = ((event.clientY - bounds.top) / bounds.height) * HEIGHT;
     const hovered = interactables.find((object) => (
-      Math.hypot(x - object.x, y - object.y) <= object.radius
+      pointInsideCircle(x, y, object.collision)
     ));
 
     game.hoveredObject = hovered ? hovered.id : null;
@@ -132,7 +266,7 @@
     const x = ((event.clientX - bounds.left) / bounds.width) * WIDTH;
     const y = ((event.clientY - bounds.top) / bounds.height) * HEIGHT;
     const target = interactables.find((object) => (
-      Math.hypot(x - object.x, y - object.y) <= object.radius
+      pointInsideCircle(x, y, object.collision)
     ));
 
     if (target && target.id === "gear") {
@@ -207,18 +341,18 @@
     drawStone(centerX + radius - 7, baseY, 14, 472 - baseY, "#746044");
   }
 
-  function drawPlatform(x, y, width) {
-    drawStone(x, y, width, 16, "#947b54");
-    drawStone(x + 7, y + 16, width - 14, 18, "#514534");
-    for (let mark = x + 20; mark < x + width - 8; mark += 36) {
+  function drawPlatform(sprite) {
+    drawStone(sprite.x, sprite.y, sprite.width, 16, "#947b54");
+    drawStone(sprite.x + 7, sprite.y + 16, sprite.width - 14, 18, "#514534");
+    for (let mark = sprite.x + 20; mark < sprite.x + sprite.width - 8; mark += 36) {
       context.fillStyle = "rgba(216, 186, 128, 0.24)";
-      context.fillRect(mark, y + 4, 3, 5);
+      context.fillRect(mark, sprite.y + 4, 3, 5);
     }
   }
 
-  function drawGear(x, y, radius, rotation, color) {
+  function drawGear(sprite, rotation, color) {
     context.save();
-    context.translate(x, y);
+    context.translate(sprite.x, sprite.y);
     context.rotate(rotation);
     context.strokeStyle = color;
     context.lineWidth = 9;
@@ -226,7 +360,7 @@
     context.beginPath();
     for (let tooth = 0; tooth < 24; tooth += 1) {
       const angle = (tooth / 24) * Math.PI * 2;
-      const toothRadius = tooth % 2 === 0 ? radius : radius - 7;
+      const toothRadius = tooth % 2 === 0 ? sprite.radius : sprite.radius - 7;
       const px = Math.cos(angle) * toothRadius;
       const py = Math.sin(angle) * toothRadius;
       if (tooth === 0) context.moveTo(px, py);
@@ -236,18 +370,18 @@
     context.stroke();
     context.fillStyle = "#3c3327";
     context.beginPath();
-    context.arc(0, 0, radius - 9, 0, Math.PI * 2);
+    context.arc(0, 0, sprite.radius - 9, 0, Math.PI * 2);
     context.fill();
     context.strokeStyle = color;
     context.lineWidth = 3;
     context.beginPath();
-    context.arc(0, 0, radius - 13, 0, Math.PI * 2);
+    context.arc(0, 0, sprite.radius - 13, 0, Math.PI * 2);
     context.stroke();
     context.beginPath();
-    context.moveTo(-radius + 18, 0);
-    context.lineTo(radius - 18, 0);
-    context.moveTo(0, -radius + 18);
-    context.lineTo(0, radius - 18);
+    context.moveTo(-sprite.radius + 18, 0);
+    context.lineTo(sprite.radius - 18, 0);
+    context.moveTo(0, -sprite.radius + 18);
+    context.lineTo(0, sprite.radius - 18);
     context.stroke();
     context.fillStyle = "#d5b879";
     context.beginPath();
@@ -271,24 +405,21 @@
     context.fill();
   }
 
-  function drawPendulum(centerX, pivotY, length, angle, color) {
-    const bobX = centerX + Math.sin(angle) * length;
-    const bobY = pivotY + Math.cos(angle) * length;
-
+  function drawPendulum(sprite, pose) {
     context.strokeStyle = "#c0a36a";
-    context.lineWidth = 4;
+    context.lineWidth = sprite.armWidth;
     context.beginPath();
-    context.moveTo(centerX, pivotY);
-    context.lineTo(bobX, bobY);
+    context.moveTo(sprite.pivot.x, sprite.pivot.y);
+    context.lineTo(pose.bob.x, pose.bob.y);
     context.stroke();
 
     context.fillStyle = "#d2b778";
     context.beginPath();
-    context.arc(centerX, pivotY, 9, 0, Math.PI * 2);
+    context.arc(sprite.pivot.x, sprite.pivot.y, sprite.pivotRadius, 0, Math.PI * 2);
     context.fill();
-    context.fillStyle = color;
+    context.fillStyle = sprite.color;
     context.beginPath();
-    context.arc(bobX, bobY, 18, 0, Math.PI * 2);
+    context.arc(pose.bob.x, pose.bob.y, sprite.bobRadius, 0, Math.PI * 2);
     context.fill();
     context.strokeStyle = "#e3c782";
     context.lineWidth = 3;
@@ -296,6 +427,8 @@
   }
 
   function renderScene() {
+    const pendulumPoses = pendulumSprites.map(getPendulumPose);
+    updateCollisionGeometry(pendulumPoses);
     context.clearRect(0, 0, WIDTH, HEIGHT);
     drawBackdrop();
     drawArch(248, 220, 208);
@@ -304,46 +437,45 @@
 
     drawStone(92, 176, 776, 14, "#786445");
     drawStone(104, 190, 752, 9, "#3d3529");
-    drawPlatform(72, 432, 210);
-    drawPlatform(348, 454, 264);
-    drawPlatform(684, 432, 204);
+    obstacleSprites.forEach(drawPlatform);
 
     if (game.bridgeExtended) {
-      drawPlatform(574, 432, 112);
+      drawPlatform(bridgeSprite);
     } else {
       context.setLineDash([8, 8]);
       context.strokeStyle = "#b99b62";
       context.lineWidth = 2;
-      context.strokeRect(580, 431, 96, 15);
+      context.strokeRect(
+        bridgeSprite.x + 6,
+        bridgeSprite.y - 1,
+        bridgeSprite.width - 12,
+        15,
+      );
       context.setLineDash([]);
     }
 
     drawTorch(106, 352);
     drawTorch(854, 352);
 
-    const pendulumXs = [280, 480, 680];
-    pendulumXs.forEach((centerX, index) => {
-      const speed = game.gearAwake ? 1.65 : 1.1;
-      const amplitude = game.gearAwake ? 0.52 : 0.34;
-      const angle = Math.sin(game.elapsedSeconds * speed + index * 0.68) * amplitude;
-      drawPendulum(centerX, 198, 185, angle, index === 1 ? "#d28c48" : "#67a99a");
+    pendulumSprites.forEach((sprite, index) => {
+      drawPendulum(sprite, pendulumPoses[index]);
     });
 
     drawStone(435, 435, 90, 19, "#67553a");
     const gearColor = game.gearAwake ? "#e4bd63" : "#a78a53";
     const gearRotation = game.gearAwake ? game.elapsedSeconds * 0.8 : 0;
-    drawGear(480, 416, 27, gearRotation, gearColor);
+    drawGear(gearSprite, gearRotation, gearColor);
     if (game.hoveredObject === "gear") {
       context.strokeStyle = "#f0d892";
       context.lineWidth = 2;
       context.beginPath();
-      context.arc(480, 416, 39, 0, Math.PI * 2);
+      context.arc(gearSprite.x, gearSprite.y, gearSprite.collision.radius + 5, 0, Math.PI * 2);
       context.stroke();
     }
 
     drawStone(805, 402, 54, 30, "#76603e");
     context.save();
-    context.translate(832, 381);
+    context.translate(leverSprite.x, leverSprite.y + 5);
     context.rotate(game.bridgeExtended ? -0.5 : 0.5);
     context.strokeStyle = game.bridgeExtended ? "#e4bd63" : "#ae8d54";
     context.lineWidth = 7;
@@ -361,7 +493,13 @@
       context.strokeStyle = "#f0d892";
       context.lineWidth = 2;
       context.beginPath();
-      context.arc(832, 376, 36, 0, Math.PI * 2);
+      context.arc(
+        leverSprite.x,
+        leverSprite.y,
+        leverSprite.collision.radius + 8,
+        0,
+        Math.PI * 2,
+      );
       context.stroke();
     }
 

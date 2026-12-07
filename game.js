@@ -88,6 +88,7 @@
       mechanisms: [],
       pendulums: [],
     },
+    collisionContacts: new Set(),
   };
 
   function createPendulumSprite(
@@ -203,6 +204,14 @@
         advancePendulum(sprite, PHYSICS_STEP);
       });
       physicsAccumulator -= PHYSICS_STEP;
+      updateCollisionGeometry(pendulumSprites.map((sprite) => ({
+        angle: sprite.angle,
+        bob: {
+          x: sprite.pivot.x + Math.sin(sprite.angle) * sprite.armLength,
+          y: sprite.pivot.y + Math.cos(sprite.angle) * sprite.armLength,
+        },
+      })));
+      detectPendulumCollisions();
     }
   }
 
@@ -509,6 +518,181 @@
     return Math.hypot(x - circle.x, y - circle.y) <= circle.radius;
   }
 
+  function pointInsideRect(point, rect) {
+    return (
+      point.x >= rect.x
+      && point.x <= rect.x + rect.width
+      && point.y >= rect.y
+      && point.y <= rect.y + rect.height
+    );
+  }
+
+  function distanceToSegment(point, start, end) {
+    const segmentX = end.x - start.x;
+    const segmentY = end.y - start.y;
+    const lengthSquared = segmentX * segmentX + segmentY * segmentY;
+    const projection = lengthSquared === 0
+      ? 0
+      : Math.max(0, Math.min(
+        1,
+        ((point.x - start.x) * segmentX + (point.y - start.y) * segmentY)
+          / lengthSquared,
+      ));
+    const closestX = start.x + projection * segmentX;
+    const closestY = start.y + projection * segmentY;
+    return Math.hypot(point.x - closestX, point.y - closestY);
+  }
+
+  function segmentsIntersect(firstStart, firstEnd, secondStart, secondEnd) {
+    const cross = (start, end, point) => (
+      (end.x - start.x) * (point.y - start.y)
+      - (end.y - start.y) * (point.x - start.x)
+    );
+    const firstSideA = cross(firstStart, firstEnd, secondStart);
+    const firstSideB = cross(firstStart, firstEnd, secondEnd);
+    const secondSideA = cross(secondStart, secondEnd, firstStart);
+    const secondSideB = cross(secondStart, secondEnd, firstEnd);
+    const epsilon = 0.000001;
+    const isOnSegment = (start, end, point) => (
+      point.x >= Math.min(start.x, end.x) - epsilon
+      && point.x <= Math.max(start.x, end.x) + epsilon
+      && point.y >= Math.min(start.y, end.y) - epsilon
+      && point.y <= Math.max(start.y, end.y) + epsilon
+    );
+
+    return (
+      (
+        (firstSideA > epsilon && firstSideB < -epsilon)
+        || (firstSideA < -epsilon && firstSideB > epsilon)
+      )
+      && (
+        (secondSideA > epsilon && secondSideB < -epsilon)
+        || (secondSideA < -epsilon && secondSideB > epsilon)
+      )
+    ) || (
+      Math.abs(firstSideA) <= epsilon && isOnSegment(firstStart, firstEnd, secondStart)
+    ) || (
+      Math.abs(firstSideB) <= epsilon && isOnSegment(firstStart, firstEnd, secondEnd)
+    ) || (
+      Math.abs(secondSideA) <= epsilon && isOnSegment(secondStart, secondEnd, firstStart)
+    ) || (
+      Math.abs(secondSideB) <= epsilon && isOnSegment(secondStart, secondEnd, firstEnd)
+    );
+  }
+
+  function capsuleIntersectsRect(capsule, rect) {
+    if (pointInsideRect(capsule.start, rect) || pointInsideRect(capsule.end, rect)) {
+      return true;
+    }
+
+    const topLeft = { x: rect.x, y: rect.y };
+    const topRight = { x: rect.x + rect.width, y: rect.y };
+    const bottomLeft = { x: rect.x, y: rect.y + rect.height };
+    const bottomRight = { x: rect.x + rect.width, y: rect.y + rect.height };
+    const edges = [
+      [topLeft, topRight],
+      [topRight, bottomRight],
+      [bottomRight, bottomLeft],
+      [bottomLeft, topLeft],
+    ];
+
+    if (edges.some(([start, end]) => (
+      segmentsIntersect(capsule.start, capsule.end, start, end)
+    ))) {
+      return true;
+    }
+
+    const corners = [topLeft, topRight, bottomLeft, bottomRight];
+    const cornerDistance = Math.min(...corners.map((corner) => (
+      distanceToSegment(corner, capsule.start, capsule.end)
+    )));
+    const endpointDistance = Math.min(
+      Math.hypot(
+        capsule.start.x - Math.max(rect.x, Math.min(capsule.start.x, rect.x + rect.width)),
+        capsule.start.y - Math.max(rect.y, Math.min(capsule.start.y, rect.y + rect.height)),
+      ),
+      Math.hypot(
+        capsule.end.x - Math.max(rect.x, Math.min(capsule.end.x, rect.x + rect.width)),
+        capsule.end.y - Math.max(rect.y, Math.min(capsule.end.y, rect.y + rect.height)),
+      ),
+    );
+    return Math.min(cornerDistance, endpointDistance) <= capsule.radius;
+  }
+
+  function circleIntersectsRect(circle, rect) {
+    const closestX = Math.max(rect.x, Math.min(circle.x, rect.x + rect.width));
+    const closestY = Math.max(rect.y, Math.min(circle.y, rect.y + rect.height));
+    return Math.hypot(circle.x - closestX, circle.y - closestY) <= circle.radius;
+  }
+
+  function capsuleIntersectsCircle(capsule, circle) {
+    return distanceToSegment(circle, capsule.start, capsule.end)
+      <= capsule.radius + circle.radius;
+  }
+
+  function pendulumIntersectsTarget(pendulum, target) {
+    if (target.type === "rect") {
+      return (
+        circleIntersectsRect(pendulum.pivot, target)
+        || capsuleIntersectsRect(pendulum.arm, target)
+        || circleIntersectsRect(pendulum.bob, target)
+      );
+    }
+    if (target.type === "circle") {
+      return (
+        pointInsideCircle(pendulum.pivot.x, pendulum.pivot.y, {
+          x: target.x,
+          y: target.y,
+          radius: target.radius + pendulum.pivot.radius,
+        })
+        || capsuleIntersectsCircle(pendulum.arm, target)
+        || pointInsideCircle(pendulum.bob.x, pendulum.bob.y, {
+          x: target.x,
+          y: target.y,
+          radius: target.radius + pendulum.bob.radius,
+        })
+      );
+    }
+    return false;
+  }
+
+  function detectPendulumCollisions() {
+    const activeContacts = new Set();
+    const targets = [
+      ...game.collisionGeometry.platforms.map((target, index) => ({
+        id: index < obstacleSprites.length ? obstacleSprites[index].id : bridgeSprite.id,
+        ...target,
+      })),
+      ...game.collisionGeometry.mechanisms,
+    ];
+
+    game.collisionGeometry.pendulums.forEach((pendulumGeometry, index) => {
+      const sprite = pendulumSprites[index];
+      targets.forEach((target) => {
+        if (!pendulumIntersectsTarget(pendulumGeometry, target)) return;
+
+        const contactId = `${sprite.id}:${target.id}`;
+        activeContacts.add(contactId);
+        if (game.collisionContacts.has(contactId)) return;
+
+        if (target.id === "gear" && !game.gearAwake) {
+          game.gearAwake = true;
+          applyGearImpulse();
+          activateMechanism("gear", true);
+          setInputFeedback(`${sprite.id} struck the gear · mechanism engaged`);
+          return;
+        }
+
+        if (target.id !== "gear") {
+          sprite.angularVelocity *= -0.65;
+          setInputFeedback(`${sprite.id} struck ${target.id} · swing deflected`);
+        }
+      });
+    });
+
+    game.collisionContacts = activeContacts;
+  }
+
   function getPendulumPose(sprite) {
     const interpolation = physicsAccumulator / PHYSICS_STEP;
     const angle = sprite.previousAngle
@@ -592,6 +776,7 @@
       maxAngleDifference: 0,
       maxVelocityDifference: 0,
     };
+    game.collisionContacts.clear();
     resetPendulums();
     game.inputFeedback = "Pendulum 1 selected · phase +0.00 rad";
     updateHud();

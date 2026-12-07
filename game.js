@@ -55,6 +55,8 @@
     lastFrameTime: 0,
     gearAwake: false,
     bridgeExtended: false,
+    bridgeProgress: 0,
+    leverAngle: 0.5,
     hoveredObject: null,
     score: 0,
     timeRemaining: ROUND_DURATION,
@@ -211,6 +213,26 @@
       sprite.angularVelocity = sprite.initialAngularVelocity;
     });
     physicsAccumulator = 0;
+  }
+
+  function updateMechanismAnimations(deltaSeconds) {
+    const bridgeTarget = game.bridgeExtended ? 1 : 0;
+    const bridgeStep = 1.6 * deltaSeconds;
+    game.bridgeProgress += Math.max(
+      -bridgeStep,
+      Math.min(bridgeStep, bridgeTarget - game.bridgeProgress),
+    );
+
+    const leverTarget = game.bridgeExtended ? -0.5 : 0.5;
+    const leverStep = 3 * deltaSeconds;
+    game.leverAngle += Math.max(
+      -leverStep,
+      Math.min(leverStep, leverTarget - game.leverAngle),
+    );
+
+    if (game.bridgeProgress >= 1) {
+      checkLevelCompletion();
+    }
   }
 
   function measurePendulumAlignment() {
@@ -381,7 +403,7 @@
     game.syncWindowOpen = false;
     game.syncHoldSeconds = SYNC_HOLD_DURATION;
     game.syncRequiresRearm = false;
-    game.inputFeedback = `${grade} timing · +${score} points`;
+    game.inputFeedback = `${grade} timing · bridge lever unlocked · +${score} points`;
     checkLevelCompletion();
     updateHud();
   }
@@ -501,7 +523,7 @@
 
   function updateCollisionGeometry(pendulumPoses) {
     game.collisionGeometry.platforms = obstacleSprites.map((sprite) => sprite.collision);
-    if (game.bridgeExtended) {
+    if (game.bridgeProgress >= 1) {
       game.collisionGeometry.platforms.push(bridgeSprite.collision);
     }
 
@@ -544,6 +566,8 @@
     game.lastFrameTime = 0;
     game.gearAwake = false;
     game.bridgeExtended = false;
+    game.bridgeProgress = 0;
+    game.leverAngle = 0.5;
     game.score = 0;
     game.timeRemaining = ROUND_DURATION;
     game.activatedMechanisms.clear();
@@ -622,8 +646,16 @@
   }
 
   function checkLevelCompletion() {
-    if (game.gearAwake && game.bridgeExtended && game.syncMatched) {
+    if (
+      !game.isComplete
+      && game.gearAwake
+      && game.bridgeExtended
+      && game.syncMatched
+      && game.bridgeProgress >= 1
+    ) {
       game.isComplete = true;
+      game.inputFeedback = "Pathway unlocked";
+      updateHud();
     }
   }
 
@@ -631,14 +663,26 @@
     if (!canAcceptGameInput()) return;
 
     if (id === "gear") {
+      if (game.syncMatched) {
+        setInputFeedback("Gear locked in its synchronized state");
+        return;
+      }
       game.gearAwake = !game.gearAwake;
       if (game.gearAwake) applyGearImpulse();
       activateMechanism(id, game.gearAwake);
       setInputFeedback(`Gear ${game.gearAwake ? "engaged" : "disengaged"}`);
     } else if (id === "lever") {
-      game.bridgeExtended = !game.bridgeExtended;
+      if (!game.syncMatched) {
+        setInputFeedback("Synchronize the pendulums to unlock the bridge lever");
+        return;
+      }
+      if (game.bridgeExtended) {
+        setInputFeedback("Bridge is already extended");
+        return;
+      }
+      game.bridgeExtended = true;
       activateMechanism(id, game.bridgeExtended);
-      setInputFeedback(`Bridge ${game.bridgeExtended ? "extended" : "retracted"}`);
+      setInputFeedback("Lever engaged · pathway extending");
     }
   }
 
@@ -716,9 +760,14 @@
     const bounds = canvas.getBoundingClientRect();
     const x = ((event.clientX - bounds.left) / bounds.width) * WIDTH;
     const y = ((event.clientY - bounds.top) / bounds.height) * HEIGHT;
-    const hovered = interactables.find((object) => (
-      pointInsideCircle(x, y, object.collision)
-    ));
+    const hovered = canAcceptGameInput()
+      ? interactables.find((object) => {
+        const isAvailable = object.id === "gear"
+          ? !game.syncMatched
+          : game.syncMatched && !game.bridgeExtended;
+        return isAvailable && pointInsideCircle(x, y, object.collision);
+      })
+      : null;
 
     game.hoveredObject = hovered ? hovered.id : null;
     canvas.style.cursor = hovered ? "pointer" : "default";
@@ -912,11 +961,29 @@
     drawStone(104, 190, 752, 9, "#3d3529");
     obstacleSprites.forEach(drawPlatform);
 
-    if (game.bridgeExtended) {
-      drawPlatform(bridgeSprite);
+    if (game.bridgeProgress > 0) {
+      const visibleWidth = bridgeSprite.width * game.bridgeProgress;
+      if (visibleWidth >= 22) {
+        drawPlatform({ ...bridgeSprite, width: visibleWidth });
+      } else {
+        context.fillStyle = "#b99b62";
+        context.fillRect(bridgeSprite.x, bridgeSprite.y, visibleWidth, 10);
+      }
+      if (bridgeSprite.width - visibleWidth > 12) {
+        context.setLineDash([8, 8]);
+        context.strokeStyle = "#b99b62";
+        context.lineWidth = 2;
+        context.strokeRect(
+          bridgeSprite.x + visibleWidth + 6,
+          bridgeSprite.y - 1,
+          bridgeSprite.width - visibleWidth - 12,
+          15,
+        );
+        context.setLineDash([]);
+      }
     } else {
       context.setLineDash([8, 8]);
-      context.strokeStyle = "#b99b62";
+      context.strokeStyle = game.syncMatched ? "#e4bd63" : "#b99b62";
       context.lineWidth = 2;
       context.strokeRect(
         bridgeSprite.x + 6,
@@ -949,8 +1016,8 @@
     drawStone(805, 402, 54, 30, "#76603e");
     context.save();
     context.translate(leverSprite.x, leverSprite.y + 5);
-    context.rotate(game.bridgeExtended ? -0.5 : 0.5);
-    context.strokeStyle = game.bridgeExtended ? "#e4bd63" : "#ae8d54";
+    context.rotate(game.leverAngle);
+    context.strokeStyle = game.syncMatched ? "#e4bd63" : "#756b59";
     context.lineWidth = 7;
     context.lineCap = "round";
     context.beginPath();
@@ -962,6 +1029,19 @@
     context.arc(0, -17, 7, 0, Math.PI * 2);
     context.fill();
     context.restore();
+    if (game.syncMatched && !game.bridgeExtended) {
+      context.strokeStyle = "rgba(244, 210, 118, 0.72)";
+      context.lineWidth = 2;
+      context.beginPath();
+      context.arc(
+        leverSprite.x,
+        leverSprite.y,
+        leverSprite.collision.radius + 5 + Math.sin(game.elapsedSeconds * 5) * 2,
+        0,
+        Math.PI * 2,
+      );
+      context.stroke();
+    }
     if (game.hoveredObject === "lever") {
       context.strokeStyle = "#f0d892";
       context.lineWidth = 2;
@@ -983,7 +1063,13 @@
     context.textAlign = "center";
     const footerMessage = game.syncWindowOpen
       ? "SYNC WINDOW OPEN  •  PRESS ENTER NOW"
-      : "CLICK THE BRASS GEAR TO WAKE THE PENDULUMS  •  TURN THE RUNE LEVER TO EXTEND THE BRIDGE";
+      : game.isComplete
+        ? "PATHWAY OPEN  •  SANCTUM RESTORED"
+        : game.bridgeExtended
+          ? "BRIDGE EXTENDING  •  PATHWAY UNLOCKING"
+          : game.syncMatched
+            ? "RUNE LEVER UNLOCKED  •  PRESS L OR CLICK IT TO EXTEND THE BRIDGE"
+            : "CLICK THE BRASS GEAR TO WAKE THE PENDULUMS  •  SYNCHRONIZE TO UNLOCK THE RUNE LEVER";
     context.fillText(footerMessage, WIDTH / 2, 512);
 
     if (game.isPaused || game.isComplete || game.isGameOver) {
@@ -1018,6 +1104,7 @@
         }
       } else {
         updateSynchronization(deltaSeconds);
+        updateMechanismAnimations(deltaSeconds);
       }
       if (Math.ceil(game.timeRemaining) !== displayedTimeBeforeUpdate || game.isGameOver) {
         updateHud();

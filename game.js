@@ -5,6 +5,7 @@
   const HEIGHT = 540;
   const ROUND_DURATION = 90;
   const MECHANISM_SCORE = 100;
+  const COLLISION_SCORE_PENALTY = 50;
   const MAX_PENDULUM_ANGLE = 0.85;
   const PHASE_STEP = 0.1;
   const MAX_PHASE_ADJUSTMENT = Math.PI;
@@ -42,13 +43,21 @@
   const LEVEL_FIVE_PERFECT_TIMING_TOLERANCE = 0.045;
   const LEVEL_FIVE_GOOD_TIMING_TOLERANCE = 0.12;
   const TIMING_INPUT_COOLDOWN = 0.35;
-  const PERFECT_SYNC_SCORE = 500;
   const GOOD_SYNC_SCORE = 300;
+  const PERFECT_TIMING_BONUS = 200;
+  const PERFECT_SYNC_SCORE = GOOD_SYNC_SCORE + PERFECT_TIMING_BONUS;
   const canvas = document.getElementById("game-canvas");
   const context = canvas.getContext("2d");
   const hud = {
     level: document.getElementById("level-value"),
     score: document.getElementById("score-value"),
+    finalResults: document.getElementById("final-results"),
+    finalScore: document.getElementById("final-score"),
+    finalAccuracy: document.getElementById("final-accuracy"),
+    finalAccuracyBonus: document.getElementById("final-accuracy-bonus"),
+    finalTimingRecord: document.getElementById("final-timing-record"),
+    finalActivations: document.getElementById("final-activations"),
+    finalCollisions: document.getElementById("final-collisions"),
     timer: document.getElementById("timer-value"),
     timerStat: document.getElementById("timer-stat"),
     progress: document.getElementById("mechanism-progress"),
@@ -81,6 +90,15 @@
     leverAngle: 0.5,
     hoveredObject: null,
     score: 0,
+    levelScore: 0,
+    levelAccuracyBonus: 0,
+    totalAccuracyBonus: 0,
+    totalTimingAttempts: 0,
+    totalTimingHits: 0,
+    totalTimingMisses: 0,
+    levelHazardCollisions: 0,
+    totalHazardCollisions: 0,
+    totalSuccessfulActivations: 0,
     timeRemaining: ROUND_DURATION,
     activatedMechanisms: new Set(),
     isComplete: false,
@@ -256,12 +274,12 @@
   }, {
     id: "final-orb-left",
     level: 5,
-    x: 370,
-    y: 300,
-    baseX: 370,
-    baseY: 300,
-    travel: 42,
-    verticalTravel: 30,
+    x: 165,
+    y: 315,
+    baseX: 165,
+    baseY: 315,
+    travel: 20,
+    verticalTravel: 12,
     speed: 1.35,
     phase: 0,
     radius: 14,
@@ -269,12 +287,12 @@
   }, {
     id: "final-orb-right",
     level: 5,
-    x: 590,
-    y: 300,
-    baseX: 590,
-    baseY: 300,
-    travel: 46,
-    verticalTravel: 34,
+    x: 810,
+    y: 315,
+    baseX: 810,
+    baseY: 315,
+    travel: 18,
+    verticalTravel: 12,
     speed: 1.1,
     phase: Math.PI,
     radius: 14,
@@ -728,11 +746,32 @@
   function registerTimingMiss(message) {
     game.timingAttempts += 1;
     game.timingMisses += 1;
+    game.totalTimingAttempts += 1;
+    game.totalTimingMisses += 1;
     game.syncWindowOpen = false;
     game.syncHoldSeconds = 0;
     game.syncRequiresRearm = game.alignmentTelemetry.aligned;
     game.inputFeedback = message;
     updateHud();
+  }
+
+  function awardScore(points) {
+    game.score += points;
+    game.levelScore += points;
+  }
+
+  function applyCollisionPenalty() {
+    const penalty = Math.min(COLLISION_SCORE_PENALTY, game.score);
+    game.score -= penalty;
+    game.levelScore -= penalty;
+    return penalty;
+  }
+
+  function getTimingRewardLabel(score) {
+    const accuracyBonus = Math.max(0, score - GOOD_SYNC_SCORE);
+    return accuracyBonus > 0
+      ? `+${score} points · +${accuracyBonus} accuracy bonus`
+      : `+${score} points`;
   }
 
   function attemptSynchronization() {
@@ -753,6 +792,8 @@
     if (!game.syncWindowOpen) {
       game.timingAttempts += 1;
       game.timingMisses += 1;
+      game.totalTimingAttempts += 1;
+      game.totalTimingMisses += 1;
       game.syncHoldSeconds = 0;
       game.syncRequiresRearm = aligned;
       game.inputFeedback = "Early input · press Enter when HIT NOW appears";
@@ -793,7 +834,12 @@
   function recordTimingHit(grade, score) {
     game.timingAttempts += 1;
     game.timingHits += 1;
-    game.score += score;
+    game.totalTimingAttempts += 1;
+    game.totalTimingHits += 1;
+    game.levelAccuracyBonus += Math.max(0, score - GOOD_SYNC_SCORE);
+    game.totalAccuracyBonus += Math.max(0, score - GOOD_SYNC_SCORE);
+    awardScore(score);
+    const reward = getTimingRewardLabel(score);
     if (game.level >= 4) {
       const stages = getCurrentLevelStages();
       game.syncStage += 1;
@@ -815,9 +861,9 @@
       }
       game.inputFeedback = game.syncMatched
         ? game.level === 5
-          ? `${grade} timing · all four stages complete · final core unlocked · +${score} points`
-          : `${grade} timing · final stage complete · relay unlocked · +${score} points`
-        : `${grade} timing · stage ${game.syncStage}/${stages.length} complete · ${stages[game.syncStage].label} next · +${score} points`;
+          ? `${grade} timing · all four stages complete · final core unlocked · ${reward}`
+          : `${grade} timing · final stage complete · relay unlocked · ${reward}`
+        : `${grade} timing · stage ${game.syncStage}/${stages.length} complete · ${stages[game.syncStage].label} next · ${reward}`;
       updateHud();
       return;
     }
@@ -828,8 +874,8 @@
     game.syncHoldSeconds = getSyncHoldDuration();
     game.syncRequiresRearm = false;
     game.inputFeedback = game.level >= 2
-      ? `${grade} timing · ${getActivePendulums().length} pendulums aligned · ${game.level === 3 ? "relay unlocked" : "advanced mechanism unlocked"} · +${score} points`
-      : `${grade} timing · bridge lever unlocked · +${score} points`;
+      ? `${grade} timing · ${getActivePendulums().length} pendulums aligned · ${game.level === 3 ? "relay unlocked" : "advanced mechanism unlocked"} · ${reward}`
+      : `${grade} timing · bridge lever unlocked · ${reward}`;
     checkLevelCompletion();
     updateHud();
   }
@@ -1152,6 +1198,18 @@
         const contactId = `${sprite.id}:${target.id}`;
         activeContacts.add(contactId);
         if (game.collisionContacts.has(contactId)) return;
+        const isHazardCollision = game.collisionGeometry.hazards.some(
+          (hazard) => hazard.id === target.id,
+        );
+        let penaltyMessage = "";
+        if (isHazardCollision) {
+          game.levelHazardCollisions += 1;
+          game.totalHazardCollisions += 1;
+          const penalty = applyCollisionPenalty();
+          penaltyMessage = penalty > 0
+            ? ` · -${penalty} points`
+            : " · score already at zero";
+        }
 
         if (target.id === "gear" && !game.gearAwake) {
           game.gearAwake = true;
@@ -1163,15 +1221,10 @@
 
         if (target.id !== "gear") {
           sprite.angularVelocity *= -0.65;
-          if (
-            (target.id.startsWith("sweeper")
-              || target.id.startsWith("shifting-orb")
-              || target.id.startsWith("timed-barrier"))
-            && game.syncWindowOpen
-          ) {
-            registerTimingMiss("Moving hazard disrupted the precision timing window");
+          if (isHazardCollision && game.syncWindowOpen) {
+            registerTimingMiss(`Moving hazard disrupted the precision timing window${penaltyMessage}`);
           } else {
-            setInputFeedback(`${sprite.id} struck ${target.id} · swing deflected`);
+            setInputFeedback(`${sprite.id} struck ${target.id} · swing deflected${penaltyMessage}`);
           }
         }
       });
@@ -1267,7 +1320,32 @@
 
   const interactables = mechanismSprites;
 
-  function resetGame() {
+  function resetGame(preserveCampaignResults = false) {
+    if (!preserveCampaignResults) {
+      game.score = Math.max(0, game.score - game.levelScore);
+      game.totalAccuracyBonus = Math.max(
+        0,
+        game.totalAccuracyBonus - game.levelAccuracyBonus,
+      );
+      game.totalTimingAttempts = Math.max(
+        0,
+        game.totalTimingAttempts - game.timingAttempts,
+      );
+      game.totalTimingHits = Math.max(0, game.totalTimingHits - game.timingHits);
+      game.totalTimingMisses = Math.max(
+        0,
+        game.totalTimingMisses - game.timingMisses,
+      );
+      game.totalHazardCollisions = Math.max(
+        0,
+        game.totalHazardCollisions - game.levelHazardCollisions,
+      );
+      game.totalSuccessfulActivations = Math.max(
+        0,
+        game.totalSuccessfulActivations - game.activatedMechanisms.size,
+      );
+    }
+
     configureLevel(game.level);
     game.elapsedSeconds = 0;
     game.isPaused = false;
@@ -1276,7 +1354,9 @@
     game.bridgeExtended = false;
     game.bridgeProgress = 0;
     game.leverAngle = 0.5;
-    game.score = 0;
+    game.levelScore = 0;
+    game.levelAccuracyBonus = 0;
+    game.levelHazardCollisions = 0;
     game.timeRemaining = ROUND_DURATION;
     game.activatedMechanisms.clear();
     game.relayEngaged = false;
@@ -1342,13 +1422,23 @@
         + Number(game.relayEngaged)
         + Number(game.bridgeExtended);
     hud.level.textContent = String(game.level).padStart(2, "0");
-    hud.score.textContent = String(game.score);
+    hud.score.textContent = game.score.toLocaleString();
     hud.timer.textContent = formatTime(game.timeRemaining);
     hud.progress.max = getMechanismCount();
     hud.progress.value = progress;
     hud.progressText.textContent = `${progress} / ${getMechanismCount()}`;
     hud.timerStat.classList.toggle("is-warning", game.timeRemaining <= 20);
     hud.nextLevelButton.hidden = !(game.level < 5 && game.isComplete);
+    const campaignAccuracy = game.totalTimingAttempts === 0
+      ? 0
+      : Math.round((game.totalTimingHits / game.totalTimingAttempts) * 100);
+    hud.finalResults.hidden = game.level !== 5 || !game.isComplete;
+    hud.finalScore.textContent = game.score.toLocaleString();
+    hud.finalAccuracy.textContent = `${campaignAccuracy}%`;
+    hud.finalAccuracyBonus.textContent = `+${game.totalAccuracyBonus.toLocaleString()}`;
+    hud.finalTimingRecord.textContent = `${game.totalTimingHits} hits · ${game.totalTimingMisses} misses`;
+    hud.finalActivations.textContent = String(game.totalSuccessfulActivations);
+    hud.finalCollisions.textContent = String(game.totalHazardCollisions);
     hud.controls.textContent = game.level === 5
       ? "Level 5: clear A+C, A+B, B+C, then all three · Enter: narrow timing window · 1–3: select · ←/→: phase · ↑/↓: speed · G: gear · F: final core · Space: pause · R: restart"
       : game.level === 4
@@ -1417,7 +1507,8 @@
   function activateMechanism(id, isActive) {
     if (isActive && !game.activatedMechanisms.has(id)) {
       game.activatedMechanisms.add(id);
-      game.score += MECHANISM_SCORE;
+      game.totalSuccessfulActivations += 1;
+      awardScore(MECHANISM_SCORE);
     }
     checkLevelCompletion();
     updateHud();
@@ -1647,7 +1738,7 @@
   hud.nextLevelButton.addEventListener("click", () => {
     if (game.level >= 5 || !game.isComplete) return;
     game.level += 1;
-    resetGame();
+    resetGame(true);
     canvas.focus();
   });
 

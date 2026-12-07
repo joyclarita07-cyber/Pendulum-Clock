@@ -16,7 +16,7 @@
           <strong id="level-value">01</strong>
         </div>
         <div class="hud-stat">
-          <span class="hud-label">Score</span>
+          <span class="hud-label">Campaign score</span>
           <strong id="score-value">0</strong>
         </div>
         <div class="hud-stat" id="timer-stat">
@@ -48,6 +48,35 @@
         </div>
       </section>
       <p class="game-status" id="game-status" aria-live="polite">Level 1: align the two pendulums, then press Enter when HIT NOW appears.</p>
+      <section class="final-results" id="final-results" aria-labelledby="final-results-title" hidden>
+        <h2 id="final-results-title">Campaign results</h2>
+        <dl>
+          <div>
+            <dt>Total score</dt>
+            <dd id="final-score">0</dd>
+          </div>
+          <div>
+            <dt>Timing accuracy</dt>
+            <dd id="final-accuracy">0%</dd>
+          </div>
+          <div>
+            <dt>Accuracy bonus</dt>
+            <dd id="final-accuracy-bonus">+0</dd>
+          </div>
+          <div>
+            <dt>Synchronization record</dt>
+            <dd id="final-timing-record">0 hits · 0 misses</dd>
+          </div>
+          <div>
+            <dt>Mechanisms activated</dt>
+            <dd id="final-activations">0</dd>
+          </div>
+          <div>
+            <dt>Hazard collisions</dt>
+            <dd id="final-collisions">0</dd>
+          </div>
+        </dl>
+      </section>
       <canvas
         id="game-canvas"
         width="960"

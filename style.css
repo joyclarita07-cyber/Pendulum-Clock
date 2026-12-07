@@ -157,6 +157,54 @@ progress::-moz-progress-bar {
   font-size: 0.85rem;
 }
 
+.final-results {
+  margin: 0 0 12px;
+  padding: 14px;
+  border: 1px solid #d3a855;
+  border-radius: 6px;
+  background: #1b2831;
+  text-align: left;
+}
+
+.final-results[hidden] {
+  display: none;
+}
+
+.final-results h2 {
+  margin: 0 0 10px;
+  color: #f0d496;
+  font-size: 1rem;
+}
+
+.final-results dl {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(125px, 1fr));
+  gap: 8px;
+  margin: 0;
+}
+
+.final-results dl > div {
+  min-width: 0;
+  padding: 8px 10px;
+  border-radius: 4px;
+  background: #25343d;
+}
+
+.final-results dt {
+  color: #aebdc0;
+  font-size: 0.68rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.final-results dd {
+  margin: 3px 0 0;
+  color: #f0d496;
+  font-size: 0.95rem;
+  font-weight: 650;
+  font-variant-numeric: tabular-nums;
+}
+
 #timer-stat.is-warning strong {
   color: #ff9a76;
 }

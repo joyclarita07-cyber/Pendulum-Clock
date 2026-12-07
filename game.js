@@ -8,6 +8,8 @@
   const MECHANISM_COUNT = 2;
   const MECHANISM_SCORE = 100;
   const MAX_PENDULUM_ANGLE = 0.52;
+  const PHASE_STEP = 0.1;
+  const MAX_PHASE_ADJUSTMENT = Math.PI;
   const canvas = document.getElementById("game-canvas");
   const context = canvas.getContext("2d");
   const hud = {
@@ -38,6 +40,9 @@
     activatedMechanisms: new Set(),
     isComplete: false,
     isGameOver: false,
+    selectedPendulumIndex: 0,
+    phaseAdjustments: [0, 0, 0],
+    inputFeedback: "Pendulum 1 selected · phase +0.00 rad",
     collisionGeometry: {
       platforms: [],
       mechanisms: [],
@@ -127,10 +132,12 @@
     return Math.hypot(x - circle.x, y - circle.y) <= circle.radius;
   }
 
-  function getPendulumPose(sprite) {
+  function getPendulumPose(sprite, index) {
     const speed = game.gearAwake ? 1.65 : 1.1;
     const amplitude = game.gearAwake ? MAX_PENDULUM_ANGLE : 0.34;
-    const angle = Math.sin(game.elapsedSeconds * speed + sprite.phaseOffset) * amplitude;
+    const angle = Math.sin(
+      game.elapsedSeconds * speed + sprite.phaseOffset + game.phaseAdjustments[index],
+    ) * amplitude;
     const bob = {
       x: sprite.pivot.x + Math.sin(angle) * sprite.armLength,
       y: sprite.pivot.y + Math.cos(angle) * sprite.armLength,
@@ -189,6 +196,9 @@
     game.activatedMechanisms.clear();
     game.isComplete = false;
     game.isGameOver = false;
+    game.selectedPendulumIndex = 0;
+    game.phaseAdjustments.fill(0);
+    game.inputFeedback = "Pendulum 1 selected · phase +0.00 rad";
     updateHud();
   }
 
@@ -215,8 +225,17 @@
     } else if (game.isPaused) {
       hud.status.textContent = "Paused. Press Space to resume.";
     } else {
-      hud.status.textContent = "Activate both mechanisms before time runs out.";
+      hud.status.textContent = game.inputFeedback || "Activate both mechanisms before time runs out.";
     }
+  }
+
+  function canAcceptGameInput() {
+    return !game.isPaused && !game.isComplete && !game.isGameOver;
+  }
+
+  function setInputFeedback(message) {
+    game.inputFeedback = message;
+    updateHud();
   }
 
   function activateMechanism(id, isActive) {
@@ -230,17 +249,86 @@
     updateHud();
   }
 
-  window.addEventListener("keydown", (event) => {
+  function toggleMechanism(id) {
+    if (!canAcceptGameInput()) return;
+
+    if (id === "gear") {
+      game.gearAwake = !game.gearAwake;
+      activateMechanism(id, game.gearAwake);
+      setInputFeedback(`Gear ${game.gearAwake ? "engaged" : "disengaged"}`);
+    } else if (id === "lever") {
+      game.bridgeExtended = !game.bridgeExtended;
+      activateMechanism(id, game.bridgeExtended);
+      setInputFeedback(`Bridge ${game.bridgeExtended ? "extended" : "retracted"}`);
+    }
+  }
+
+  function handleKeyboardInput(event) {
+    const target = event.target;
+    if (
+      target instanceof HTMLElement
+      && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(target.tagName))
+    ) {
+      return;
+    }
+
     if (event.code === "Space") {
-      if (event.target === hud.restartButton || game.isComplete || game.isGameOver) return;
       event.preventDefault();
-      if (!event.repeat) {
+      if (!event.repeat && !game.isComplete && !game.isGameOver) {
         game.isPaused = !game.isPaused;
+        game.inputFeedback = null;
         updateHud();
       }
-    } else if (event.code === "KeyR" && !event.repeat) {
-      resetGame();
+      return;
     }
+
+    if (event.code === "KeyR") {
+      if (!event.repeat) resetGame();
+      return;
+    }
+
+    const isArrowInput = event.code === "ArrowLeft" || event.code === "ArrowRight";
+    if (isArrowInput) event.preventDefault();
+    if (game.isComplete || game.isGameOver || event.repeat) return;
+
+    const digitIndex = /^Digit([1-3])$/.exec(event.code);
+    if (digitIndex) {
+      if (!canAcceptGameInput()) return;
+      game.selectedPendulumIndex = Number(digitIndex[1]) - 1;
+      const phase = game.phaseAdjustments[game.selectedPendulumIndex];
+      setInputFeedback(`Pendulum ${digitIndex[1]} selected · phase ${phase >= 0 ? "+" : ""}${phase.toFixed(2)} rad`);
+      return;
+    }
+
+    if (isArrowInput) {
+      if (!canAcceptGameInput()) return;
+
+      const direction = event.code === "ArrowRight" ? 1 : -1;
+      const index = game.selectedPendulumIndex;
+      const adjustedPhase = game.phaseAdjustments[index] + direction * PHASE_STEP;
+      const boundedPhase = Math.max(
+        -MAX_PHASE_ADJUSTMENT,
+        Math.min(MAX_PHASE_ADJUSTMENT, adjustedPhase),
+      );
+      const displayedPhase = Number(boundedPhase.toFixed(2));
+
+      if (displayedPhase === game.phaseAdjustments[index]) {
+        setInputFeedback("Phase limit reached · use the opposite arrow to adjust");
+        return;
+      }
+
+      game.phaseAdjustments[index] = displayedPhase;
+      setInputFeedback(`Pendulum ${index + 1} phase ${displayedPhase >= 0 ? "+" : ""}${displayedPhase.toFixed(2)} rad`);
+      return;
+    }
+
+    if (event.code === "KeyG" || event.code === "KeyL") {
+      toggleMechanism(event.code === "KeyG" ? "gear" : "lever");
+    }
+  }
+
+  window.addEventListener("keydown", (event) => {
+    handleKeyboardInput(event);
   });
 
   canvas.addEventListener("pointermove", (event) => {
@@ -261,7 +349,7 @@
   });
 
   canvas.addEventListener("pointerdown", (event) => {
-    if (game.isComplete || game.isGameOver) return;
+    if (!canAcceptGameInput()) return;
     const bounds = canvas.getBoundingClientRect();
     const x = ((event.clientX - bounds.left) / bounds.width) * WIDTH;
     const y = ((event.clientY - bounds.top) / bounds.height) * HEIGHT;
@@ -269,13 +357,7 @@
       pointInsideCircle(x, y, object.collision)
     ));
 
-    if (target && target.id === "gear") {
-      game.gearAwake = !game.gearAwake;
-      activateMechanism(target.id, game.gearAwake);
-    } else if (target && target.id === "lever") {
-      game.bridgeExtended = !game.bridgeExtended;
-      activateMechanism(target.id, game.bridgeExtended);
-    }
+    if (target) toggleMechanism(target.id);
   });
 
   hud.restartButton.addEventListener("click", resetGame);
@@ -405,7 +487,7 @@
     context.fill();
   }
 
-  function drawPendulum(sprite, pose) {
+  function drawPendulum(sprite, pose, isSelected) {
     context.strokeStyle = "#c0a36a";
     context.lineWidth = sprite.armWidth;
     context.beginPath();
@@ -424,6 +506,13 @@
     context.strokeStyle = "#e3c782";
     context.lineWidth = 3;
     context.stroke();
+    if (isSelected) {
+      context.strokeStyle = "#f4e3b2";
+      context.lineWidth = 2;
+      context.beginPath();
+      context.arc(pose.bob.x, pose.bob.y, sprite.bobRadius + 7, 0, Math.PI * 2);
+      context.stroke();
+    }
   }
 
   function renderScene() {
@@ -458,7 +547,7 @@
     drawTorch(854, 352);
 
     pendulumSprites.forEach((sprite, index) => {
-      drawPendulum(sprite, pendulumPoses[index]);
+      drawPendulum(sprite, pendulumPoses[index], index === game.selectedPendulumIndex);
     });
 
     drawStone(435, 435, 90, 19, "#67553a");

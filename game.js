@@ -20,7 +20,12 @@
   const SYNC_VELOCITY_TOLERANCE = 0.2;
   const MIN_SYNC_VELOCITY = 0.06;
   const SYNC_HOLD_DURATION = 0.25;
-  const SYNC_SCORE = 500;
+  const SYNC_WINDOW_DURATION = 0.8;
+  const PERFECT_TIMING_TOLERANCE = 0.12;
+  const GOOD_TIMING_TOLERANCE = 0.34;
+  const TIMING_INPUT_COOLDOWN = 0.35;
+  const PERFECT_SYNC_SCORE = 500;
+  const GOOD_SYNC_SCORE = 300;
   const canvas = document.getElementById("game-canvas");
   const context = canvas.getContext("2d");
   const hud = {
@@ -32,6 +37,9 @@
     progressText: document.getElementById("mechanism-progress-text"),
     syncProgress: document.getElementById("sync-progress"),
     syncStatus: document.getElementById("sync-status"),
+    timingAccuracy: document.getElementById("timing-accuracy"),
+    timingRecord: document.getElementById("timing-record"),
+    syncStat: document.querySelector(".sync-stat"),
     status: document.getElementById("game-status"),
     restartButton: document.getElementById("restart-button"),
   };
@@ -59,6 +67,15 @@
     inputFeedback: "Pendulum 1 selected · phase +0.00 rad",
     syncHoldSeconds: 0,
     syncMatched: false,
+    syncWindowOpen: false,
+    syncWindowStartedAt: 0,
+    syncRequiresRearm: false,
+    lastSyncWindowAt: null,
+    averageSyncInterval: null,
+    timingAttempts: 0,
+    timingHits: 0,
+    timingMisses: 0,
+    lastTimingInputAt: null,
     alignmentTelemetry: {
       aligned: false,
       maxAngleDifference: 0,
@@ -244,17 +261,54 @@
     if (game.syncMatched) return;
 
     const aligned = measurePendulumAlignment();
-    if (game.gearAwake && aligned) {
+    if (!game.gearAwake) {
+      if (game.syncWindowOpen) {
+        registerTimingMiss("Gear disengaged · timing opportunity missed");
+      }
+      game.syncHoldSeconds = 0;
+      game.syncRequiresRearm = false;
+      updateSynchronizationHud();
+      return;
+    }
+
+    if (game.syncWindowOpen) {
+      if (!aligned) {
+        registerTimingMiss("Alignment slipped · wait for the next timing window");
+        return;
+      }
+      if (game.elapsedSeconds - game.syncWindowStartedAt >= SYNC_WINDOW_DURATION) {
+        registerTimingMiss("Timing window missed · let alignment reset to retry");
+        return;
+      }
+      updateSynchronizationHud();
+      return;
+    }
+
+    if (game.syncRequiresRearm) {
+      if (!aligned) {
+        game.syncRequiresRearm = false;
+      }
+      game.syncHoldSeconds = 0;
+      updateSynchronizationHud();
+      return;
+    }
+
+    if (aligned) {
       game.syncHoldSeconds = Math.min(
         SYNC_HOLD_DURATION,
         game.syncHoldSeconds + deltaSeconds,
       );
       if (game.syncHoldSeconds >= SYNC_HOLD_DURATION) {
-        game.syncMatched = true;
-        game.score += SYNC_SCORE;
-        game.inputFeedback = `Pendulums synchronized · +${SYNC_SCORE} points`;
-        checkLevelCompletion();
-        updateHud();
+        const now = game.elapsedSeconds;
+        if (game.lastSyncWindowAt !== null) {
+          const interval = now - game.lastSyncWindowAt;
+          game.averageSyncInterval = game.averageSyncInterval === null
+            ? interval
+            : game.averageSyncInterval * 0.7 + interval * 0.3;
+        }
+        game.lastSyncWindowAt = now;
+        game.syncWindowOpen = true;
+        game.syncWindowStartedAt = now;
       }
     } else {
       game.syncHoldSeconds = 0;
@@ -263,11 +317,89 @@
     updateSynchronizationHud();
   }
 
+  function registerTimingMiss(message) {
+    game.timingAttempts += 1;
+    game.timingMisses += 1;
+    game.syncWindowOpen = false;
+    game.syncHoldSeconds = 0;
+    game.syncRequiresRearm = game.alignmentTelemetry.aligned;
+    game.inputFeedback = message;
+    updateHud();
+  }
+
+  function attemptSynchronization() {
+    if (!canAcceptGameInput()) return;
+    if (!game.gearAwake) {
+      setInputFeedback("Engage the gear before attempting synchronization");
+      return;
+    }
+    if (
+      game.lastTimingInputAt !== null
+      && game.elapsedSeconds - game.lastTimingInputAt < TIMING_INPUT_COOLDOWN
+    ) {
+      return;
+    }
+    game.lastTimingInputAt = game.elapsedSeconds;
+
+    const aligned = measurePendulumAlignment();
+    if (!game.syncWindowOpen) {
+      game.timingAttempts += 1;
+      game.timingMisses += 1;
+      game.syncHoldSeconds = 0;
+      game.syncRequiresRearm = aligned;
+      game.inputFeedback = "Early input · press Enter when HIT NOW appears";
+      updateHud();
+      return;
+    }
+    if (!aligned) {
+      registerTimingMiss("Alignment slipped · wait for the next timing window");
+      return;
+    }
+
+    const windowPosition = game.elapsedSeconds - game.syncWindowStartedAt;
+    const centerError = Math.abs(windowPosition - SYNC_WINDOW_DURATION / 2);
+    const angleError = game.alignmentTelemetry.maxAngleDifference / SYNC_ANGLE_TOLERANCE;
+    const velocityError = game.alignmentTelemetry.maxVelocityDifference / SYNC_VELOCITY_TOLERANCE;
+    const alignmentError = Math.max(angleError, velocityError);
+
+    if (centerError <= PERFECT_TIMING_TOLERANCE && alignmentError <= 0.5) {
+      recordTimingHit("PERFECT", PERFECT_SYNC_SCORE);
+    } else if (centerError <= GOOD_TIMING_TOLERANCE) {
+      recordTimingHit("GOOD", GOOD_SYNC_SCORE);
+    } else {
+      registerTimingMiss(centerError < SYNC_WINDOW_DURATION / 2
+        ? "Too early · wait for the center of the timing window"
+        : "Too late · wait for the next synchronization window");
+    }
+  }
+
+  function recordTimingHit(grade, score) {
+    game.timingAttempts += 1;
+    game.timingHits += 1;
+    game.score += score;
+    game.syncMatched = true;
+    game.syncWindowOpen = false;
+    game.syncHoldSeconds = SYNC_HOLD_DURATION;
+    game.syncRequiresRearm = false;
+    game.inputFeedback = `${grade} timing · +${score} points`;
+    checkLevelCompletion();
+    updateHud();
+  }
+
   function updateSynchronizationHud() {
-    hud.syncProgress.max = SYNC_HOLD_DURATION;
-    hud.syncProgress.value = game.syncMatched
-      ? SYNC_HOLD_DURATION
-      : game.syncHoldSeconds;
+    hud.syncStat.classList.toggle("is-window-open", game.syncWindowOpen);
+    if (game.syncWindowOpen) {
+      hud.syncProgress.max = SYNC_WINDOW_DURATION;
+      hud.syncProgress.value = Math.min(
+        SYNC_WINDOW_DURATION,
+        game.elapsedSeconds - game.syncWindowStartedAt,
+      );
+    } else {
+      hud.syncProgress.max = SYNC_HOLD_DURATION;
+      hud.syncProgress.value = game.syncMatched
+        ? SYNC_HOLD_DURATION
+        : game.syncHoldSeconds;
+    }
 
     if (game.syncMatched) {
       hud.syncStatus.textContent = "MATCHED";
@@ -275,12 +407,29 @@
       hud.syncStatus.textContent = "MISSED";
     } else if (!game.gearAwake) {
       hud.syncStatus.textContent = "LOCKED";
+    } else if (game.syncWindowOpen) {
+      hud.syncStatus.textContent = "HIT NOW";
     } else if (game.syncHoldSeconds > 0) {
       const progress = Math.floor((game.syncHoldSeconds / SYNC_HOLD_DURATION) * 100);
       hud.syncStatus.textContent = `ALIGNING ${progress}%`;
+    } else if (game.averageSyncInterval !== null && game.lastSyncWindowAt !== null) {
+      const timeToNext = game.averageSyncInterval - (
+        game.elapsedSeconds - game.lastSyncWindowAt
+      );
+      hud.syncStatus.textContent = timeToNext > 0
+        ? `NEXT ~${timeToNext.toFixed(1)}s`
+        : "SEEKING";
     } else {
       hud.syncStatus.textContent = "SEEKING";
     }
+  }
+
+  function updateTimingHud() {
+    const accuracy = game.timingAttempts === 0
+      ? null
+      : Math.round((game.timingHits / game.timingAttempts) * 100);
+    hud.timingAccuracy.textContent = accuracy === null ? "--" : `${accuracy}%`;
+    hud.timingRecord.textContent = `${game.timingHits} hits · ${game.timingMisses} misses`;
   }
 
   function adjustPendulumPhase(direction) {
@@ -405,6 +554,15 @@
     game.swingSpeedMultiplier = 1;
     game.syncHoldSeconds = 0;
     game.syncMatched = false;
+    game.syncWindowOpen = false;
+    game.syncWindowStartedAt = 0;
+    game.syncRequiresRearm = false;
+    game.lastSyncWindowAt = null;
+    game.averageSyncInterval = null;
+    game.timingAttempts = 0;
+    game.timingHits = 0;
+    game.timingMisses = 0;
+    game.lastTimingInputAt = null;
     game.alignmentTelemetry = {
       aligned: false,
       maxAngleDifference: 0,
@@ -424,6 +582,7 @@
 
   function updateHud() {
     updateSynchronizationHud();
+    updateTimingHud();
     const progress = Number(game.gearAwake) + Number(game.bridgeExtended);
     hud.level.textContent = String(LEVEL).padStart(2, "0");
     hud.score.textContent = String(game.score);
@@ -440,7 +599,7 @@
       hud.status.textContent = "Paused. Press Space to resume.";
     } else {
       hud.status.textContent = game.inputFeedback
-        || "Engage the gear, align pendulum angles and swing direction, then extend the bridge.";
+        || "Align the pendulums, then press Enter when the timing window opens.";
     }
   }
 
@@ -487,7 +646,13 @@
     const target = event.target;
     if (
       target instanceof HTMLElement
-      && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT|BUTTON)$/.test(target.tagName))
+      && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))
+    ) {
+      return;
+    }
+    if (
+      target instanceof HTMLButtonElement
+      && (event.code === "Space" || event.code === "Enter")
     ) {
       return;
     }
@@ -504,6 +669,12 @@
 
     if (event.code === "KeyR") {
       if (!event.repeat) resetGame();
+      return;
+    }
+
+    if (event.code === "Enter") {
+      event.preventDefault();
+      if (!event.repeat) attemptSynchronization();
       return;
     }
 
@@ -570,7 +741,10 @@
     if (target) toggleMechanism(target.id);
   });
 
-  hud.restartButton.addEventListener("click", resetGame);
+  hud.restartButton.addEventListener("click", () => {
+    resetGame();
+    canvas.focus();
+  });
 
   function drawStone(x, y, width, height, color) {
     context.fillStyle = color;
@@ -804,10 +978,13 @@
 
     context.fillStyle = "#241f1a";
     context.fillRect(0, 492, WIDTH, 48);
-    context.fillStyle = "#d9c69e";
+    context.fillStyle = game.syncWindowOpen ? "#f4d276" : "#d9c69e";
     context.font = "13px system-ui, sans-serif";
     context.textAlign = "center";
-    context.fillText("CLICK THE BRASS GEAR TO WAKE THE PENDULUMS  •  TURN THE RUNE LEVER TO EXTEND THE BRIDGE", WIDTH / 2, 512);
+    const footerMessage = game.syncWindowOpen
+      ? "SYNC WINDOW OPEN  •  PRESS ENTER NOW"
+      : "CLICK THE BRASS GEAR TO WAKE THE PENDULUMS  •  TURN THE RUNE LEVER TO EXTEND THE BRIDGE";
+    context.fillText(footerMessage, WIDTH / 2, 512);
 
     if (game.isPaused || game.isComplete || game.isGameOver) {
       context.fillStyle = "rgba(12, 16, 18, 0.58)";
@@ -836,6 +1013,9 @@
       game.timeRemaining = Math.max(0, game.timeRemaining - deltaSeconds);
       if (game.timeRemaining === 0) {
         game.isGameOver = true;
+        if (game.syncWindowOpen) {
+          registerTimingMiss("Time expired · synchronization window missed");
+        }
       } else {
         updateSynchronization(deltaSeconds);
       }

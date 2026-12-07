@@ -42,7 +42,10 @@
           <strong id="timing-accuracy">--</strong>
           <small id="timing-record">0 hits · 0 misses</small>
         </div>
-        <button class="restart-button" id="restart-button" type="button">Restart</button>
+        <div class="hud-actions">
+          <button class="restart-button" id="restart-button" type="button">Restart</button>
+          <button class="restart-button next-level-button" id="next-level-button" type="button" hidden>Next Level</button>
+        </div>
       </section>
       <p class="game-status" id="game-status" aria-live="polite">Level 1: align the two pendulums, then press Enter when HIT NOW appears.</p>
       <canvas
@@ -55,7 +58,7 @@
       >
         Your browser does not support HTML canvas.
       </canvas>
-      <p class="controls">Step 1: align the pair <span aria-hidden="true">·</span> Step 2: press Enter on HIT NOW <span aria-hidden="true">·</span> Click or G/L: operate mechanisms <span aria-hidden="true">·</span> 1–2: select pendulum <span aria-hidden="true">·</span> ←/→: phase <span aria-hidden="true">·</span> ↑/↓: swing speed <span aria-hidden="true">·</span> Space: pause <span aria-hidden="true">·</span> R: restart</p>
+      <p class="controls" id="controls">Level 1: align the pair, then press Enter on HIT NOW <span aria-hidden="true">·</span> 1–2: select pendulum <span aria-hidden="true">·</span> ←/→: phase <span aria-hidden="true">·</span> ↑/↓: swing speed <span aria-hidden="true">·</span> G/L: mechanisms <span aria-hidden="true">·</span> Space: pause <span aria-hidden="true">·</span> R: restart</p>
     </main>
   </body>
 </html>

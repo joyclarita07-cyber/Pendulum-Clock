@@ -110,8 +110,15 @@ progress::-moz-progress-bar {
   background: #d3a855;
 }
 
+.hud-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
 .restart-button {
   align-self: stretch;
+  min-height: 36px;
   padding: 0 16px;
   border: 1px solid #d3a855;
   border-radius: 6px;
@@ -124,6 +131,18 @@ progress::-moz-progress-bar {
 
 .restart-button:hover {
   background: #725a34;
+}
+
+.next-level-button {
+  background: #315447;
+}
+
+.next-level-button:hover {
+  background: #3e6a58;
+}
+
+.next-level-button[hidden] {
+  display: none;
 }
 
 .restart-button:focus-visible {

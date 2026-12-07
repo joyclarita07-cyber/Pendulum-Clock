@@ -3,7 +3,6 @@
 
   const WIDTH = 960;
   const HEIGHT = 540;
-  const LEVEL = 1;
   const ROUND_DURATION = 90;
   const MECHANISM_COUNT = 2;
   const MECHANISM_SCORE = 100;
@@ -23,6 +22,11 @@
   const SYNC_WINDOW_DURATION = 0.8;
   const PERFECT_TIMING_TOLERANCE = 0.12;
   const GOOD_TIMING_TOLERANCE = 0.34;
+  const LEVEL_TWO_TARGET_TOLERANCE = 0.11;
+  const LEVEL_TWO_SYNC_HOLD_DURATION = 0.04;
+  const LEVEL_TWO_SYNC_WINDOW_DURATION = 0.65;
+  const LEVEL_TWO_PERFECT_TIMING_TOLERANCE = 0.08;
+  const LEVEL_TWO_GOOD_TIMING_TOLERANCE = 0.22;
   const TIMING_INPUT_COOLDOWN = 0.35;
   const PERFECT_SYNC_SCORE = 500;
   const GOOD_SYNC_SCORE = 300;
@@ -42,6 +46,8 @@
     syncStat: document.querySelector(".sync-stat"),
     status: document.getElementById("game-status"),
     restartButton: document.getElementById("restart-button"),
+    nextLevelButton: document.getElementById("next-level-button"),
+    controls: document.getElementById("controls"),
   };
 
   if (!context) {
@@ -50,6 +56,7 @@
 
   const game = {
     scene: "clockwork-sanctum",
+    level: 1,
     elapsedSeconds: 0,
     isPaused: false,
     lastFrameTime: 0,
@@ -78,6 +85,8 @@
     timingHits: 0,
     timingMisses: 0,
     lastTimingInputAt: null,
+    syncWindowAlignmentError: 0,
+    advancedMechanismUnlocked: false,
     alignmentTelemetry: {
       aligned: false,
       maxAngleDifference: 0,
@@ -86,6 +95,7 @@
     collisionGeometry: {
       platforms: [],
       mechanisms: [],
+      hazards: [],
       pendulums: [],
     },
     collisionContacts: new Set(),
@@ -117,6 +127,7 @@
       previousAngle: initialAngle,
       angularVelocity: initialAngularVelocity,
       damping: 0.02,
+      motionRate: 1,
       color,
       dimensions: {
         width: Math.ceil(horizontalReach * 2),
@@ -131,8 +142,36 @@
 
   const pendulumSprites = [
     createPendulumSprite("pendulum-left", { x: 280, y: 198 }, "#67a99a", 176, -0.28, -0.1),
-    createPendulumSprite("pendulum-center", { x: 480, y: 198 }, "#d28c48", 185, -0.34, -0.1),
+    createPendulumSprite("pendulum-center", { x: 480, y: 198 }, "#d28c48", 176, -0.28, -0.1),
   ];
+
+  const pendulumLevelConfigs = {
+    1: [
+      { armLength: 176, angle: -0.28, angularVelocity: -0.1, motionRate: 1 },
+      { armLength: 176, angle: -0.28, angularVelocity: -0.1, motionRate: 1 },
+    ],
+    2: [
+      { armLength: 176, angle: -0.62, angularVelocity: 0.04, motionRate: 0.82 },
+      { armLength: 185, angle: 0.62, angularVelocity: -0.04, motionRate: 1.28 },
+    ],
+  };
+
+  const levelTwoTargets = [
+    { id: "rune-left", pendulumIndex: 0, angle: 0, direction: 1, label: "A" },
+    { id: "rune-center", pendulumIndex: 1, angle: 0, direction: -1, label: "B" },
+  ];
+
+  const movingHazards = [{
+    id: "sweeper",
+    x: 680,
+    y: 346,
+    baseX: 680,
+    baseY: 346,
+    travel: 25,
+    speed: 1.35,
+    radius: 14,
+    collision: { type: "circle", x: 480, y: 332, radius: 14 },
+  }];
 
   const gearSprite = {
     id: "gear",
@@ -181,6 +220,31 @@
 
   let physicsAccumulator = 0;
 
+  function configureLevel(level) {
+    pendulumSprites.forEach((sprite, index) => {
+      const config = pendulumLevelConfigs[level][index];
+      sprite.armLength = config.armLength;
+      sprite.initialAngle = config.angle;
+      sprite.initialAngularVelocity = config.angularVelocity;
+      sprite.motionRate = config.motionRate;
+      const horizontalReach = sprite.armLength * Math.sin(MAX_PENDULUM_ANGLE) + sprite.bobRadius;
+      sprite.dimensions = {
+        width: Math.ceil(horizontalReach * 2),
+        height: sprite.armLength + sprite.bobRadius + sprite.pivotRadius,
+      };
+    });
+  }
+
+  function updateMovingHazards() {
+    movingHazards.forEach((hazard) => {
+      const time = game.elapsedSeconds * hazard.speed;
+      hazard.x = hazard.baseX + Math.sin(time) * hazard.travel;
+      hazard.y = hazard.baseY + Math.sin(time * 1.7) * 12;
+      hazard.collision.x = hazard.x;
+      hazard.collision.y = hazard.y;
+    });
+  }
+
   function advancePendulum(sprite, duration) {
     const steps = Math.max(1, Math.ceil(Math.abs(duration) / PHYSICS_STEP));
     const stepDuration = duration / steps;
@@ -196,11 +260,14 @@
   }
 
   function updatePendulumPhysics(deltaSeconds) {
-    physicsAccumulator += deltaSeconds * game.swingSpeedMultiplier;
+    physicsAccumulator += deltaSeconds;
     while (physicsAccumulator >= PHYSICS_STEP) {
       pendulumSprites.forEach((sprite) => {
         sprite.previousAngle = sprite.angle;
-        advancePendulum(sprite, PHYSICS_STEP);
+        advancePendulum(
+          sprite,
+          PHYSICS_STEP * game.swingSpeedMultiplier * sprite.motionRate,
+        );
       });
       physicsAccumulator -= PHYSICS_STEP;
       updateCollisionGeometry(pendulumSprites.map((sprite) => ({
@@ -244,6 +311,25 @@
   }
 
   function measurePendulumAlignment() {
+    if (game.level === 2) {
+      let maxAngleDifference = 0;
+      let aligned = true;
+
+      levelTwoTargets.forEach((target) => {
+        const sprite = pendulumSprites[target.pendulumIndex];
+        const angleDifference = Math.abs(sprite.angle - target.angle);
+        maxAngleDifference = Math.max(maxAngleDifference, angleDifference);
+        if (!isLevelTwoTargetAligned(target)) aligned = false;
+      });
+
+      game.alignmentTelemetry = {
+        aligned,
+        maxAngleDifference,
+        maxVelocityDifference: 0,
+      };
+      return aligned;
+    }
+
     const readings = pendulumSprites.map((sprite) => ({
       angle: sprite.angle,
       normalizedVelocity: sprite.angularVelocity / Math.sqrt(GRAVITY / sprite.armLength),
@@ -287,6 +373,39 @@
     return aligned;
   }
 
+  function isLevelTwoTargetAligned(target) {
+    const sprite = pendulumSprites[target.pendulumIndex];
+    return (
+      Math.abs(sprite.angle - target.angle) <= LEVEL_TWO_TARGET_TOLERANCE
+      && Math.sign(sprite.angularVelocity) === target.direction
+      && Math.abs(sprite.angularVelocity) >= MIN_SYNC_VELOCITY
+    );
+  }
+
+  function getAlignedTargetCount() {
+    return levelTwoTargets.filter(isLevelTwoTargetAligned).length;
+  }
+
+  function getSyncHoldDuration() {
+    return game.level === 2 ? LEVEL_TWO_SYNC_HOLD_DURATION : SYNC_HOLD_DURATION;
+  }
+
+  function getSyncWindowDuration() {
+    return game.level === 2 ? LEVEL_TWO_SYNC_WINDOW_DURATION : SYNC_WINDOW_DURATION;
+  }
+
+  function getPerfectTimingTolerance() {
+    return game.level === 2
+      ? LEVEL_TWO_PERFECT_TIMING_TOLERANCE
+      : PERFECT_TIMING_TOLERANCE;
+  }
+
+  function getGoodTimingTolerance() {
+    return game.level === 2
+      ? LEVEL_TWO_GOOD_TIMING_TOLERANCE
+      : GOOD_TIMING_TOLERANCE;
+  }
+
   function updateSynchronization(deltaSeconds) {
     if (game.syncMatched) return;
 
@@ -302,11 +421,11 @@
     }
 
     if (game.syncWindowOpen) {
-      if (!aligned) {
+      if (game.level === 1 && !aligned) {
         registerTimingMiss("Alignment slipped · wait for the next timing window");
         return;
       }
-      if (game.elapsedSeconds - game.syncWindowStartedAt >= SYNC_WINDOW_DURATION) {
+      if (game.elapsedSeconds - game.syncWindowStartedAt >= getSyncWindowDuration()) {
         registerTimingMiss("Timing window missed · let alignment reset to retry");
         return;
       }
@@ -324,11 +443,12 @@
     }
 
     if (aligned) {
+      const holdDuration = getSyncHoldDuration();
       game.syncHoldSeconds = Math.min(
-        SYNC_HOLD_DURATION,
+        holdDuration,
         game.syncHoldSeconds + deltaSeconds,
       );
-      if (game.syncHoldSeconds >= SYNC_HOLD_DURATION) {
+      if (game.syncHoldSeconds >= holdDuration) {
         const now = game.elapsedSeconds;
         if (game.lastSyncWindowAt !== null) {
           const interval = now - game.lastSyncWindowAt;
@@ -339,6 +459,7 @@
         game.lastSyncWindowAt = now;
         game.syncWindowOpen = true;
         game.syncWindowStartedAt = now;
+        game.syncWindowAlignmentError = game.alignmentTelemetry.maxAngleDifference;
       }
     } else {
       game.syncHoldSeconds = 0;
@@ -381,23 +502,32 @@
       updateHud();
       return;
     }
-    if (!aligned) {
+    if (!aligned && game.level === 1) {
       registerTimingMiss("Alignment slipped · wait for the next timing window");
       return;
     }
 
     const windowPosition = game.elapsedSeconds - game.syncWindowStartedAt;
-    const centerError = Math.abs(windowPosition - SYNC_WINDOW_DURATION / 2);
-    const angleError = game.alignmentTelemetry.maxAngleDifference / SYNC_ANGLE_TOLERANCE;
+    const syncWindowDuration = getSyncWindowDuration();
+    const centerError = Math.abs(windowPosition - syncWindowDuration / 2);
+    const angleDifference = game.level === 2
+      ? game.syncWindowAlignmentError
+      : game.alignmentTelemetry.maxAngleDifference;
+    const angleTolerance = game.level === 2
+      ? LEVEL_TWO_TARGET_TOLERANCE
+      : SYNC_ANGLE_TOLERANCE;
+    const angleError = angleDifference / angleTolerance;
     const velocityError = game.alignmentTelemetry.maxVelocityDifference / SYNC_VELOCITY_TOLERANCE;
-    const alignmentError = Math.max(angleError, velocityError);
+    const alignmentError = game.level === 2
+      ? angleError
+      : Math.max(angleError, velocityError);
 
-    if (centerError <= PERFECT_TIMING_TOLERANCE && alignmentError <= 0.5) {
+    if (centerError <= getPerfectTimingTolerance() && alignmentError <= 0.5) {
       recordTimingHit("PERFECT", PERFECT_SYNC_SCORE);
-    } else if (centerError <= GOOD_TIMING_TOLERANCE) {
+    } else if (centerError <= getGoodTimingTolerance()) {
       recordTimingHit("GOOD", GOOD_SYNC_SCORE);
     } else {
-      registerTimingMiss(centerError < SYNC_WINDOW_DURATION / 2
+      registerTimingMiss(centerError < syncWindowDuration / 2
         ? "Too early · wait for the center of the timing window"
         : "Too late · wait for the next synchronization window");
     }
@@ -408,26 +538,36 @@
     game.timingHits += 1;
     game.score += score;
     game.syncMatched = true;
+    game.advancedMechanismUnlocked = game.level === 2;
     game.syncWindowOpen = false;
-    game.syncHoldSeconds = SYNC_HOLD_DURATION;
+    game.syncHoldSeconds = getSyncHoldDuration();
     game.syncRequiresRearm = false;
-    game.inputFeedback = `${grade} timing · bridge lever unlocked · +${score} points`;
+    game.inputFeedback = game.level === 2
+      ? `${grade} timing · dual targets aligned · advanced mechanism unlocked · +${score} points`
+      : `${grade} timing · bridge lever unlocked · +${score} points`;
     checkLevelCompletion();
     updateHud();
   }
 
   function updateSynchronizationHud() {
     hud.syncStat.classList.toggle("is-window-open", game.syncWindowOpen);
+    hud.syncProgress.setAttribute(
+      "aria-label",
+      game.level === 2 ? "Dual target alignment progress" : "Synchronization hold progress",
+    );
     if (game.syncWindowOpen) {
-      hud.syncProgress.max = SYNC_WINDOW_DURATION;
+      hud.syncProgress.max = getSyncWindowDuration();
       hud.syncProgress.value = Math.min(
-        SYNC_WINDOW_DURATION,
+        getSyncWindowDuration(),
         game.elapsedSeconds - game.syncWindowStartedAt,
       );
+    } else if (game.level === 2 && game.syncHoldSeconds === 0 && !game.syncMatched) {
+      hud.syncProgress.max = levelTwoTargets.length;
+      hud.syncProgress.value = getAlignedTargetCount();
     } else {
-      hud.syncProgress.max = SYNC_HOLD_DURATION;
+      hud.syncProgress.max = getSyncHoldDuration();
       hud.syncProgress.value = game.syncMatched
-        ? SYNC_HOLD_DURATION
+        ? getSyncHoldDuration()
         : game.syncHoldSeconds;
     }
 
@@ -440,8 +580,12 @@
     } else if (game.syncWindowOpen) {
       hud.syncStatus.textContent = "HIT NOW";
     } else if (game.syncHoldSeconds > 0) {
-      const progress = Math.floor((game.syncHoldSeconds / SYNC_HOLD_DURATION) * 100);
+      const progress = Math.floor(
+        (game.syncHoldSeconds / getSyncHoldDuration()) * 100,
+      );
       hud.syncStatus.textContent = `ALIGNING ${progress}%`;
+    } else if (game.level === 2) {
+      hud.syncStatus.textContent = `TARGETS ${getAlignedTargetCount()}/${levelTwoTargets.length}`;
     } else if (game.averageSyncInterval !== null && game.lastSyncWindowAt !== null) {
       const timeToNext = game.averageSyncInterval - (
         game.elapsedSeconds - game.lastSyncWindowAt
@@ -480,7 +624,7 @@
 
     const sprite = pendulumSprites[index];
     const phaseDelta = displayedPhase - game.phaseAdjustments[index];
-    const naturalFrequency = Math.sqrt(GRAVITY / sprite.armLength);
+    const naturalFrequency = Math.sqrt(GRAVITY / sprite.armLength) * sprite.motionRate;
     advancePendulum(sprite, phaseDelta / naturalFrequency);
     sprite.previousAngle = sprite.angle;
     game.phaseAdjustments[index] = displayedPhase;
@@ -662,6 +806,7 @@
         ...target,
       })),
       ...game.collisionGeometry.mechanisms,
+      ...game.collisionGeometry.hazards,
     ];
 
     game.collisionGeometry.pendulums.forEach((pendulumGeometry, index) => {
@@ -683,7 +828,11 @@
 
         if (target.id !== "gear") {
           sprite.angularVelocity *= -0.65;
-          setInputFeedback(`${sprite.id} struck ${target.id} · swing deflected`);
+          if (target.id === "sweeper" && game.syncWindowOpen) {
+            registerTimingMiss("Moving hazard disrupted the precision timing window");
+          } else {
+            setInputFeedback(`${sprite.id} struck ${target.id} · swing deflected`);
+          }
         }
       });
     });
@@ -708,6 +857,9 @@
     if (game.bridgeProgress >= 1) {
       game.collisionGeometry.platforms.push(bridgeSprite.collision);
     }
+    game.collisionGeometry.hazards = game.level === 2
+      ? movingHazards.map((hazard) => ({ id: hazard.id, ...hazard.collision }))
+      : [];
 
     game.collisionGeometry.mechanisms = mechanismSprites.map((sprite) => ({
       id: sprite.id,
@@ -743,6 +895,7 @@
   const interactables = mechanismSprites;
 
   function resetGame() {
+    configureLevel(game.level);
     game.elapsedSeconds = 0;
     game.isPaused = false;
     game.lastFrameTime = 0;
@@ -769,6 +922,8 @@
     game.timingHits = 0;
     game.timingMisses = 0;
     game.lastTimingInputAt = null;
+    game.syncWindowAlignmentError = 0;
+    game.advancedMechanismUnlocked = false;
     game.alignmentTelemetry = {
       aligned: false,
       maxAngleDifference: 0,
@@ -776,7 +931,10 @@
     };
     game.collisionContacts.clear();
     resetPendulums();
-    game.inputFeedback = "Level 1: align the pair, then press Enter when HIT NOW appears";
+    updateMovingHazards();
+    game.inputFeedback = game.level === 2
+      ? "Level 2: align both rune targets together, then hit Enter precisely"
+      : "Level 1: align the pair, then press Enter when HIT NOW appears";
     updateHud();
   }
 
@@ -791,15 +949,27 @@
     updateSynchronizationHud();
     updateTimingHud();
     const progress = Number(game.gearAwake) + Number(game.bridgeExtended);
-    hud.level.textContent = String(LEVEL).padStart(2, "0");
+    hud.level.textContent = String(game.level).padStart(2, "0");
     hud.score.textContent = String(game.score);
     hud.timer.textContent = formatTime(game.timeRemaining);
     hud.progress.value = progress;
     hud.progressText.textContent = `${progress} / ${MECHANISM_COUNT}`;
     hud.timerStat.classList.toggle("is-warning", game.timeRemaining <= 20);
+    hud.nextLevelButton.hidden = !(game.level === 1 && game.isComplete);
+    hud.controls.textContent = game.level === 2
+      ? "Level 2: align both rune targets at once and avoid the moving hazard · Enter: precision timing · 1–2: select pendulum · ←/→: phase · ↑/↓: swing speed · G/L: mechanisms · Space: pause · R: restart"
+      : "Level 1: align the pair, then press Enter on HIT NOW · 1–2: select pendulum · ←/→: phase · ↑/↓: swing speed · G/L: mechanisms · Space: pause · R: restart";
+    canvas.setAttribute(
+      "aria-label",
+      game.level === 2
+        ? "Level 2 advanced puzzle with two pendulums moving at different speeds, two rune targets, a moving hazard, a gear, and an advanced lever. Align both pendulums with their separate rune targets at the same time, hold the alignment, then press Enter during the precision timing window. Avoid the moving sweeper. Press 1 or 2 to select a pendulum, Left and Right arrows to adjust phase, Up and Down arrows to adjust swing speed, click or press G/L to operate mechanisms, Space to pause, and R to restart."
+        : "Level 1 beginner puzzle with two swinging pendulums, platforms, a gear, and a bridge lever. Align both pendulums, then press Enter when the timing window opens. Click or press G to operate the gear; the center pendulum can also engage it on impact. Synchronize the pair to unlock the lever, then click it or press L to extend the bridge. Press 1 or 2 to select a pendulum, Left and Right arrows to adjust phase, Up and Down arrows to adjust swing speed, Space to pause, and R to restart.",
+    );
 
     if (game.isComplete) {
-      hud.status.textContent = "Level 1 complete! The pair is synchronized and the bridge is open.";
+      hud.status.textContent = game.level === 2
+        ? "Level 2 complete! Both targets aligned and the advanced mechanism is open."
+        : "Level 1 complete! The pair is synchronized and the bridge is open.";
     } else if (game.isGameOver) {
       hud.status.textContent = "Time expired. Restart to try again.";
     } else if (game.isPaused) {
@@ -834,10 +1004,13 @@
       && game.gearAwake
       && game.bridgeExtended
       && game.syncMatched
+      && (game.level !== 2 || game.advancedMechanismUnlocked)
       && game.bridgeProgress >= 1
     ) {
       game.isComplete = true;
-      game.inputFeedback = "Pathway unlocked";
+      game.inputFeedback = game.level === 2
+        ? "Advanced mechanism open"
+        : "Pathway unlocked";
       updateHud();
     }
   }
@@ -865,7 +1038,9 @@
       }
       game.bridgeExtended = true;
       activateMechanism(id, game.bridgeExtended);
-      setInputFeedback("Lever engaged · pathway extending");
+      setInputFeedback(game.level === 2
+        ? "Advanced lever engaged · mechanism opening"
+        : "Lever engaged · pathway extending");
     }
   }
 
@@ -978,6 +1153,13 @@
     canvas.focus();
   });
 
+  hud.nextLevelButton.addEventListener("click", () => {
+    if (game.level !== 1 || !game.isComplete) return;
+    game.level = 2;
+    resetGame();
+    canvas.focus();
+  });
+
   function drawStone(x, y, width, height, color) {
     context.fillStyle = color;
     context.fillRect(x, y, width, height);
@@ -1027,13 +1209,35 @@
     context.textAlign = "left";
     context.fillStyle = "#e7d09e";
     context.font = "600 12px system-ui, sans-serif";
-    context.fillText("LEVEL 1 · BEGINNER", 330, 94);
+    context.fillText(
+      game.level === 2 ? "LEVEL 2 · ADVANCED" : "LEVEL 1 · BEGINNER",
+      330,
+      94,
+    );
+
+    context.font = "12px system-ui, sans-serif";
+    if (game.level === 2) {
+      context.fillStyle = game.syncWindowOpen || game.syncMatched ? "#9bc5a2" : "#f4d276";
+      context.fillText("1  ALIGN BOTH RUNE TARGETS AT THE SAME TIME", 330, 116);
+      context.fillStyle = game.syncMatched
+        ? "#9bc5a2"
+        : game.syncWindowOpen
+          ? "#f4d276"
+          : "#b9a783";
+      context.fillText("2  PRESS ENTER IN THE PRECISION WINDOW", 330, 138);
+      context.fillStyle = "#d68c70";
+      context.font = "11px system-ui, sans-serif";
+      context.fillText(
+        `DIFFERENT SWING RATES · AVOID THE SWEEPER (${pendulumSprites[0].motionRate.toFixed(2)}× / ${pendulumSprites[1].motionRate.toFixed(2)}×)`,
+        330,
+        160,
+      );
+      return;
+    }
 
     const pairAligned = game.syncWindowOpen || game.syncMatched;
     context.fillStyle = pairAligned ? "#9bc5a2" : "#f4d276";
-    context.font = "12px system-ui, sans-serif";
     context.fillText("1  ALIGN BOTH PENDULUMS · SELECT 1/2, USE ←/→", 330, 116);
-
     context.fillStyle = game.syncMatched
       ? "#9bc5a2"
       : game.syncWindowOpen
@@ -1165,6 +1369,68 @@
     }
   }
 
+  function drawLevelTwoTargets() {
+    if (game.level !== 2) return;
+
+    levelTwoTargets.forEach((target) => {
+      const sprite = pendulumSprites[target.pendulumIndex];
+      const x = sprite.pivot.x + Math.sin(target.angle) * sprite.armLength;
+      const y = sprite.pivot.y + Math.cos(target.angle) * sprite.armLength;
+      const isAligned = game.syncMatched || isLevelTwoTargetAligned(target);
+
+      context.save();
+      context.setLineDash([5, 4]);
+      context.strokeStyle = isAligned ? "#9bc5a2" : "#e4bd63";
+      context.lineWidth = 2;
+      context.beginPath();
+      context.arc(x, y, sprite.bobRadius + 8, 0, Math.PI * 2);
+      context.stroke();
+      context.setLineDash([]);
+      context.fillStyle = isAligned ? "#9bc5a2" : "#e4bd63";
+      context.font = "600 12px system-ui, sans-serif";
+      context.textAlign = "center";
+      context.fillText(target.label, x, y - sprite.bobRadius - 12);
+      context.restore();
+    });
+  }
+
+  function drawMovingHazards() {
+    if (game.level !== 2) return;
+
+    movingHazards.forEach((hazard) => {
+      context.save();
+      context.strokeStyle = "rgba(221, 110, 82, 0.5)";
+      context.lineWidth = 3;
+      context.beginPath();
+      context.moveTo(hazard.baseX - hazard.travel, hazard.baseY);
+      context.lineTo(hazard.baseX + hazard.travel, hazard.baseY);
+      context.stroke();
+
+      context.translate(hazard.x, hazard.y);
+      context.rotate(game.elapsedSeconds * hazard.speed * 1.8);
+      context.fillStyle = "#9c4c3d";
+      context.strokeStyle = "#e88968";
+      context.lineWidth = 2;
+      context.beginPath();
+      for (let point = 0; point < 8; point += 1) {
+        const angle = (point / 8) * Math.PI * 2;
+        const radius = point % 2 === 0 ? hazard.radius : hazard.radius * 0.68;
+        const x = Math.cos(angle) * radius;
+        const y = Math.sin(angle) * radius;
+        if (point === 0) context.moveTo(x, y);
+        else context.lineTo(x, y);
+      }
+      context.closePath();
+      context.fill();
+      context.stroke();
+      context.fillStyle = "#f3c981";
+      context.beginPath();
+      context.arc(0, 0, 4, 0, Math.PI * 2);
+      context.fill();
+      context.restore();
+    });
+  }
+
   function renderScene() {
     const pendulumPoses = pendulumSprites.map(getPendulumPose);
     updateCollisionGeometry(pendulumPoses);
@@ -1217,6 +1483,8 @@
     pendulumSprites.forEach((sprite, index) => {
       drawPendulum(sprite, pendulumPoses[index], index === game.selectedPendulumIndex);
     });
+    drawLevelTwoTargets();
+    drawMovingHazards();
 
     drawStone(435, 435, 90, 19, "#67553a");
     const gearColor = game.gearAwake ? "#e4bd63" : "#a78a53";
@@ -1231,6 +1499,12 @@
     }
 
     drawStone(805, 402, 54, 30, "#76603e");
+    if (game.level === 2) {
+      context.fillStyle = game.advancedMechanismUnlocked ? "#e4bd63" : "#b9a783";
+      context.font = "600 10px system-ui, sans-serif";
+      context.textAlign = "center";
+      context.fillText("TWIN GATE", leverSprite.x, leverSprite.y - 31);
+    }
     context.save();
     context.translate(leverSprite.x, leverSprite.y + 5);
     context.rotate(game.leverAngle);
@@ -1278,17 +1552,25 @@
     context.fillStyle = game.syncWindowOpen ? "#f4d276" : "#d9c69e";
     context.font = "13px system-ui, sans-serif";
     context.textAlign = "center";
-    const footerMessage = game.syncWindowOpen
-      ? "STEP 2/2  •  TIMING WINDOW OPEN  •  PRESS ENTER"
-      : game.isComplete
-        ? "LEVEL 1 COMPLETE  •  THE BRIDGE IS OPEN"
-        : game.bridgeExtended
-          ? "BRIDGE EXTENDING  •  PATHWAY UNLOCKING"
-          : game.syncMatched
-            ? "RUNE LEVER UNLOCKED  •  PRESS L OR CLICK IT TO EXTEND THE BRIDGE"
-            : !game.gearAwake
-              ? "STEP 1/2  •  WAKE THE GEAR WITH G OR LET THE CENTER PENDULUM STRIKE IT"
-              : "STEP 1/2  •  ALIGN BOTH PENDULUMS, THEN WAIT FOR THE TIMING WINDOW";
+    const footerMessage = game.isComplete
+      ? game.level === 2
+        ? "LEVEL 2 COMPLETE  •  ADVANCED TWIN GATE OPEN"
+        : "LEVEL 1 COMPLETE  •  THE BRIDGE IS OPEN"
+      : game.bridgeExtended
+        ? "MECHANISM EXTENDING  •  PATHWAY UNLOCKING"
+        : game.syncMatched
+          ? game.level === 2
+            ? "ADVANCED TWIN GATE UNLOCKED  •  PRESS L TO OPEN IT"
+            : "RUNE LEVER UNLOCKED  •  PRESS L OR CLICK IT TO EXTEND THE BRIDGE"
+          : game.syncWindowOpen
+            ? game.level === 2
+              ? "DUAL TARGET WINDOW OPEN  •  PRESS ENTER PRECISELY"
+              : "STEP 2/2  •  TIMING WINDOW OPEN  •  PRESS ENTER"
+            : game.level === 2
+              ? "LEVEL 2  •  ALIGN BOTH RUNE TARGETS AT ONCE  •  AVOID THE SWEEPER"
+              : !game.gearAwake
+                ? "STEP 1/2  •  WAKE THE GEAR WITH G OR LET THE CENTER PENDULUM STRIKE IT"
+                : "STEP 1/2  •  ALIGN BOTH PENDULUMS, THEN WAIT FOR THE TIMING WINDOW";
     context.fillText(footerMessage, WIDTH / 2, 512);
 
     if (game.isPaused || game.isComplete || game.isGameOver) {
@@ -1297,7 +1579,7 @@
       context.fillStyle = "#f1dfb6";
       context.font = "600 30px system-ui, sans-serif";
       const message = game.isComplete
-        ? "LEVEL 1 COMPLETE"
+        ? `LEVEL ${game.level} COMPLETE`
         : game.isGameOver
           ? "TIME EXPIRED"
           : "PAUSED";
@@ -1314,6 +1596,7 @@
 
     if (!game.isPaused && !game.isComplete && !game.isGameOver) {
       game.elapsedSeconds += deltaSeconds;
+      updateMovingHazards();
       updatePendulumPhysics(deltaSeconds);
       game.timeRemaining = Math.max(0, game.timeRemaining - deltaSeconds);
       if (game.timeRemaining === 0) {

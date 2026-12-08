@@ -105,6 +105,7 @@
     completedLevels: new Set(),
     isComplete: false,
     isGameOver: false,
+    victoryStartedAt: null,
     selectedPendulumIndex: 0,
     phaseAdjustments: [0, 0, 0],
     swingSpeedMultiplier: 1,
@@ -1368,6 +1369,7 @@
     game.finalCoreActivated = false;
     game.isComplete = false;
     game.isGameOver = false;
+    game.victoryStartedAt = null;
     game.selectedPendulumIndex = 0;
     game.phaseAdjustments.fill(0);
     game.swingSpeedMultiplier = 1;
@@ -1468,8 +1470,8 @@
     );
 
     if (game.isComplete) {
-      hud.status.textContent = game.level === 5
-        ? "Level 5 complete! All four synchronization stages are clear and the final core is activated."
+      const completionMessage = game.level === 5
+        ? "All four synchronization stages are clear and the final core is activated."
         : game.level === 4
           ? "Level 4 complete! All three synchronization stages and linked mechanisms are complete."
           : game.level === 3
@@ -1477,6 +1479,11 @@
           : game.level === 2
             ? "Level 2 complete! Both targets aligned and the advanced mechanism is open."
             : "Level 1 complete! The pair is synchronized and the bridge is open.";
+      const levelScore = game.levelScore.toLocaleString();
+      const campaignScore = game.score.toLocaleString();
+      hud.status.textContent = game.level === 5
+        ? `Campaign complete! ${completionMessage} Level score: ${levelScore}. Final score: ${campaignScore}.`
+        : `${completionMessage} Level score: ${levelScore}. Campaign score: ${campaignScore}. Level ${game.level + 1} unlocked; select Next Level to continue.`;
     } else if (game.isGameOver) {
       hud.status.textContent = "Time expired. Restart to try again.";
     } else if (game.isPaused) {
@@ -2215,7 +2222,57 @@
     });
   }
 
-  function renderScene() {
+  function drawVictoryOverlay(timestamp) {
+    if (game.victoryStartedAt === null) {
+      game.victoryStartedAt = timestamp;
+    }
+    const celebrationSeconds = Math.max(0, (timestamp - game.victoryStartedAt) / 1000);
+
+    context.fillStyle = "rgba(12, 16, 18, 0.76)";
+    context.fillRect(0, 0, WIDTH, HEIGHT);
+    if (celebrationSeconds < 4) {
+      const confettiColors = ["#f0d496", "#8fd1b5", "#e88968", "#91b5ed"];
+      for (let index = 0; index < 36; index += 1) {
+        const x = (index * 137 + Math.sin(celebrationSeconds * 3 + index) * 18 + WIDTH) % WIDTH;
+        const y = ((celebrationSeconds * 115 + index * 43) % (HEIGHT + 24)) - 12;
+        context.save();
+        context.translate(x, y);
+        context.rotate(celebrationSeconds * 2 + index);
+        context.fillStyle = confettiColors[index % confettiColors.length];
+        context.fillRect(-3, -6, 6, 12);
+        context.restore();
+      }
+    }
+
+    context.fillStyle = "rgba(35, 51, 53, 0.98)";
+    context.fillRect(236, 164, 488, 212);
+    context.strokeStyle = "#e4bd63";
+    context.lineWidth = 3;
+    context.strokeRect(236, 164, 488, 212);
+    context.textAlign = "center";
+    context.fillStyle = "#f5d98f";
+    context.font = "700 30px system-ui, sans-serif";
+    context.fillText(
+      game.level === 5 ? "CAMPAIGN COMPLETE!" : `LEVEL ${game.level} COMPLETE!`,
+      WIDTH / 2,
+      218,
+    );
+    context.fillStyle = "#eef4f3";
+    context.font = "600 17px system-ui, sans-serif";
+    context.fillText(`Level score: ${game.levelScore.toLocaleString()}`, WIDTH / 2, 263);
+    context.fillText(`Campaign score: ${game.score.toLocaleString()}`, WIDTH / 2, 291);
+    context.fillStyle = "#b7c8ce";
+    context.font = "14px system-ui, sans-serif";
+    context.fillText(
+      game.level === 5
+        ? "All five levels cleared. Outstanding work!"
+        : "Next level unlocked · select Next Level above to continue",
+      WIDTH / 2,
+      335,
+    );
+  }
+
+  function renderScene(timestamp) {
     const pendulumPoses = getActivePendulums().map(getPendulumPose);
     updateCollisionGeometry(pendulumPoses);
     context.clearRect(0, 0, WIDTH, HEIGHT);
@@ -2393,16 +2450,14 @@
                     : "STEP 1/2  •  ALIGN BOTH PENDULUMS, THEN WAIT FOR THE TIMING WINDOW";
     context.fillText(footerMessage, WIDTH / 2, 512);
 
-    if (game.isPaused || game.isComplete || game.isGameOver) {
+    if (game.isComplete) {
+      drawVictoryOverlay(timestamp);
+    } else if (game.isPaused || game.isGameOver) {
       context.fillStyle = "rgba(12, 16, 18, 0.58)";
       context.fillRect(0, 0, WIDTH, HEIGHT);
       context.fillStyle = "#f1dfb6";
       context.font = "600 30px system-ui, sans-serif";
-      const message = game.isComplete
-        ? `LEVEL ${game.level} COMPLETE`
-        : game.isGameOver
-          ? "TIME EXPIRED"
-          : "PAUSED";
+      const message = game.isGameOver ? "TIME EXPIRED" : "PAUSED";
       context.fillText(message, WIDTH / 2, HEIGHT / 2);
     }
   }
@@ -2435,7 +2490,7 @@
       }
     }
 
-    renderScene();
+    renderScene(timestamp);
     window.requestAnimationFrame(frame);
   }
 

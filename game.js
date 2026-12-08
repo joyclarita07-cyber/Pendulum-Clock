@@ -140,6 +140,7 @@
       pendulums: [],
     },
     collisionContacts: new Set(),
+    visualEffects: [],
   };
 
   function createPendulumSprite(
@@ -863,6 +864,7 @@
       } else {
         activateMechanism(`resonance-stage-${game.syncStage}`, true);
       }
+      addVisualEffect(WIDTH / 2, 220, "#9bc5a2", "synchronization");
       game.inputFeedback = game.syncMatched
         ? game.level === 5
           ? `${grade} timing · all four stages complete · final core unlocked · ${reward}`
@@ -877,6 +879,7 @@
     game.syncWindowOpen = false;
     game.syncHoldSeconds = getSyncHoldDuration();
     game.syncRequiresRearm = false;
+    addVisualEffect(WIDTH / 2, 220, "#9bc5a2", "synchronization");
     game.inputFeedback = game.level >= 2
       ? `${grade} timing · ${getActivePendulums().length} pendulums aligned · ${game.level === 3 ? "relay unlocked" : "advanced mechanism unlocked"} · ${reward}`
       : `${grade} timing · bridge lever unlocked · ${reward}`;
@@ -1183,6 +1186,75 @@
     return false;
   }
 
+  function addVisualEffect(x, y, color, type) {
+    const duration = type === "collision" ? 0.55 : 0.9;
+    game.visualEffects.push({ x, y, color, type, age: 0, duration });
+    if (game.visualEffects.length > 40) {
+      game.visualEffects.shift();
+    }
+  }
+
+  function updateVisualEffects(deltaSeconds) {
+    game.visualEffects.forEach((effect) => {
+      effect.age += deltaSeconds;
+    });
+    game.visualEffects = game.visualEffects.filter(
+      (effect) => effect.age < effect.duration,
+    );
+  }
+
+  function drawVisualEffects() {
+    game.visualEffects.forEach((effect) => {
+      const progress = effect.age / effect.duration;
+      const alpha = 1 - progress;
+      const radius = 8 + progress * 34;
+      const particleCount = effect.type === "collision" ? 8 : 12;
+      context.save();
+      context.globalAlpha = alpha;
+      context.shadowColor = effect.color;
+      context.shadowBlur = 12 * alpha;
+      context.strokeStyle = effect.color;
+      context.lineWidth = Math.max(1, 3 * alpha);
+      context.beginPath();
+      context.arc(effect.x, effect.y, radius, 0, Math.PI * 2);
+      context.stroke();
+      context.fillStyle = effect.color;
+      for (let particle = 0; particle < particleCount; particle += 1) {
+        const angle = (particle / particleCount) * Math.PI * 2;
+        const distance = radius * (0.45 + progress * 0.55);
+        context.beginPath();
+        context.arc(
+          effect.x + Math.cos(angle) * distance,
+          effect.y + Math.sin(angle) * distance,
+          Math.max(1.5, 3 * alpha),
+          0,
+          Math.PI * 2,
+        );
+        context.fill();
+      }
+      context.restore();
+    });
+  }
+
+  function getCollisionEffectPosition(target, pendulumGeometry) {
+    if (target.type === "circle") {
+      return { x: target.x, y: target.y };
+    }
+    if (target.type === "rect") {
+      return {
+        x: target.x + target.width / 2,
+        y: target.y + target.height / 2,
+      };
+    }
+    if (target.type === "capsule") {
+      return {
+        x: (target.start.x + target.end.x) / 2,
+        y: (target.start.y + target.end.y) / 2,
+      };
+    }
+    return pendulumGeometry.bob;
+  }
+
   function detectPendulumCollisions() {
     const activeContacts = new Set();
     const targets = [
@@ -1204,6 +1276,13 @@
         if (game.collisionContacts.has(contactId)) return;
         const isHazardCollision = game.collisionGeometry.hazards.some(
           (hazard) => hazard.id === target.id,
+        );
+        const effectPosition = getCollisionEffectPosition(target, pendulumGeometry);
+        addVisualEffect(
+          effectPosition.x,
+          effectPosition.y,
+          isHazardCollision ? "#e88968" : "#f0d496",
+          "collision",
         );
         let penaltyMessage = "";
         if (isHazardCollision) {
@@ -1396,6 +1475,7 @@
       maxVelocityDifference: 0,
     };
     game.collisionContacts.clear();
+    game.visualEffects = [];
     resetPendulums();
     updateMovingHazards();
     updateRotatingPlatforms();
@@ -1527,6 +1607,13 @@
       game.activatedMechanisms.add(id);
       game.totalSuccessfulActivations += 1;
       awardScore(MECHANISM_SCORE);
+      const mechanism = mechanismSprites.find((sprite) => sprite.id === id);
+      addVisualEffect(
+        mechanism ? mechanism.x : WIDTH / 2,
+        mechanism ? mechanism.y : 220,
+        "#f0d496",
+        "activation",
+      );
     }
     checkLevelCompletion();
     updateHud();
@@ -1962,6 +2049,8 @@
     context.save();
     context.translate(sprite.x, sprite.y);
     context.rotate(rotation);
+    context.shadowColor = color;
+    context.shadowBlur = color === "#7f8277" ? 0 : 13;
     context.strokeStyle = color;
     context.lineWidth = 9;
     context.lineJoin = "round";
@@ -2098,18 +2187,54 @@
     context.arc(sprite.pivot.x, sprite.pivot.y, sprite.pivotRadius, 0, Math.PI * 2);
     context.fill();
     context.fillStyle = sprite.color;
+    context.shadowColor = sprite.color;
+    context.shadowBlur = 9;
     context.beginPath();
     context.arc(pose.bob.x, pose.bob.y, sprite.bobRadius, 0, Math.PI * 2);
     context.fill();
+    context.shadowBlur = 0;
     context.strokeStyle = "#e3c782";
     context.lineWidth = 3;
     context.stroke();
+    if (game.syncWindowOpen || game.syncMatched) {
+      const pulse = (Math.sin(game.elapsedSeconds * 7) + 1) / 2;
+      context.save();
+      context.strokeStyle = game.syncMatched ? "#9bc5a2" : "#f4d276";
+      context.globalAlpha = 0.55 + pulse * 0.35;
+      context.lineWidth = 2;
+      context.beginPath();
+      context.arc(
+        pose.bob.x,
+        pose.bob.y,
+        sprite.bobRadius + 9 + pulse * 3,
+        0,
+        Math.PI * 2,
+      );
+      context.stroke();
+      context.restore();
+    }
     if (isSelected) {
       context.strokeStyle = "#f4e3b2";
       context.lineWidth = 2;
       context.beginPath();
       context.arc(pose.bob.x, pose.bob.y, sprite.bobRadius + 7, 0, Math.PI * 2);
       context.stroke();
+    }
+  }
+
+  function drawPendulumTrail(sprite, angle) {
+    const trailCount = 5;
+    for (let index = trailCount; index > 0; index -= 1) {
+      const trailAngle = angle - sprite.angularVelocity * 0.055 * index;
+      const x = sprite.pivot.x + Math.sin(trailAngle) * sprite.armLength;
+      const y = sprite.pivot.y + Math.cos(trailAngle) * sprite.armLength;
+      context.save();
+      context.globalAlpha = (trailCount - index + 1) * 0.075;
+      context.fillStyle = sprite.color;
+      context.beginPath();
+      context.arc(x, y, sprite.bobRadius * (1 - index * 0.1), 0, Math.PI * 2);
+      context.fill();
+      context.restore();
     }
   }
 
@@ -2125,12 +2250,15 @@
       context.save();
       context.setLineDash([5, 4]);
       context.strokeStyle = isAligned ? "#9bc5a2" : "#e4bd63";
-      context.lineWidth = 2;
+      context.shadowColor = context.strokeStyle;
+      context.shadowBlur = game.syncWindowOpen || isAligned ? 12 : 0;
+      context.lineWidth = game.syncWindowOpen ? 3 : 2;
       context.beginPath();
       context.arc(x, y, sprite.bobRadius + 8, 0, Math.PI * 2);
       context.stroke();
       context.setLineDash([]);
       context.fillStyle = isAligned ? "#9bc5a2" : "#e4bd63";
+      context.shadowBlur = 0;
       context.font = "600 12px system-ui, sans-serif";
       context.textAlign = "center";
       context.fillText(target.label, x, y - sprite.bobRadius - 12);
@@ -2353,6 +2481,7 @@
     drawTorch(854, 352);
 
     getActivePendulums().forEach((sprite, index) => {
+      drawPendulumTrail(sprite, pendulumPoses[index].angle);
       drawPendulum(sprite, pendulumPoses[index], index === game.selectedPendulumIndex);
     });
     drawRuneTargets();
@@ -2389,6 +2518,8 @@
       context.translate(leverSprite.x, leverSprite.y + 5);
       context.rotate(game.leverAngle);
       context.strokeStyle = game.syncMatched ? "#e4bd63" : "#756b59";
+      context.shadowColor = game.bridgeExtended ? "#9bc5a2" : "#f4d276";
+      context.shadowBlur = game.syncMatched ? 12 : 0;
       context.lineWidth = 7;
       context.lineCap = "round";
       context.beginPath();
@@ -2396,6 +2527,7 @@
       context.lineTo(0, -15);
       context.stroke();
       context.fillStyle = "#d4b670";
+      context.shadowBlur = 0;
       context.beginPath();
       context.arc(0, -17, 7, 0, Math.PI * 2);
       context.fill();
@@ -2427,6 +2559,8 @@
         context.stroke();
       }
     }
+
+    drawVisualEffects();
 
     context.fillStyle = "#241f1a";
     context.fillRect(0, 492, WIDTH, 48);
@@ -2500,6 +2634,7 @@
 
     if (!game.isPaused && !game.isComplete && !game.isGameOver) {
       game.elapsedSeconds += deltaSeconds;
+      updateVisualEffects(deltaSeconds);
       updateMovingHazards();
       updateRotatingPlatforms();
       updateTimedBarriers();

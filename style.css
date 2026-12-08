@@ -70,7 +70,8 @@ h1 {
   font-size: 0.85rem;
 }
 
-.timing-stat small {
+.timing-stat small,
+.level-stat small {
   display: block;
   margin-top: 2px;
   color: #aebdc0;

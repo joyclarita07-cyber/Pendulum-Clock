@@ -50,6 +50,7 @@
   const context = canvas.getContext("2d");
   const hud = {
     level: document.getElementById("level-value"),
+    levelProgress: document.getElementById("level-progress"),
     score: document.getElementById("score-value"),
     finalResults: document.getElementById("final-results"),
     finalScore: document.getElementById("final-score"),
@@ -101,6 +102,7 @@
     totalSuccessfulActivations: 0,
     timeRemaining: ROUND_DURATION,
     activatedMechanisms: new Set(),
+    completedLevels: new Set(),
     isComplete: false,
     isGameOver: false,
     selectedPendulumIndex: 0,
@@ -1392,7 +1394,7 @@
     updateMovingHazards();
     updateRotatingPlatforms();
     updateTimedBarriers();
-    game.inputFeedback = game.level === 5
+    const levelInstructions = game.level === 5
       ? "Level 5: tune all three pendulums, clear four synchronization stages, then activate the final core"
       : game.level === 4
         ? "Level 4: tune each pendulum, then synchronize A+B, B+C, and all three"
@@ -1401,6 +1403,9 @@
         : game.level === 2
           ? "Level 2: align both rune targets together, then hit Enter precisely"
           : "Level 1: align the pair, then press Enter when HIT NOW appears";
+    game.inputFeedback = preserveCampaignResults
+      ? `Level ${game.level} unlocked · ${levelInstructions.replace(/^Level \d+: /, "")}`
+      : levelInstructions;
     updateHud();
   }
 
@@ -1422,6 +1427,7 @@
         + Number(game.relayEngaged)
         + Number(game.bridgeExtended);
     hud.level.textContent = String(game.level).padStart(2, "0");
+    hud.levelProgress.textContent = `${game.completedLevels.size} / 5 stages cleared`;
     hud.score.textContent = game.score.toLocaleString();
     hud.timer.textContent = formatTime(game.timeRemaining);
     hud.progress.max = getMechanismCount();
@@ -1530,6 +1536,7 @@
       && game.bridgeProgress >= 1
     ) {
       game.isComplete = true;
+      game.completedLevels.add(game.level);
       game.inputFeedback = game.level === 5
         ? "Final core engaged · ultimate pathway unlocked"
         : game.level === 4
@@ -1736,7 +1743,11 @@
   });
 
   hud.nextLevelButton.addEventListener("click", () => {
-    if (game.level >= 5 || !game.isComplete) return;
+    if (
+      game.level >= 5
+      || !game.isComplete
+      || !game.completedLevels.has(game.level)
+    ) return;
     game.level += 1;
     resetGame(true);
     canvas.focus();

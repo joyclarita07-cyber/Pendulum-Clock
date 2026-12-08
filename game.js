@@ -71,6 +71,10 @@
     status: document.getElementById("game-status"),
     restartButton: document.getElementById("restart-button"),
     nextLevelButton: document.getElementById("next-level-button"),
+    soundToggle: document.getElementById("sound-toggle"),
+    soundVolume: document.getElementById("sound-volume"),
+    soundVolumeValue: document.getElementById("sound-volume-value"),
+    soundStatus: document.getElementById("sound-status"),
     controls: document.getElementById("controls"),
   };
 
@@ -142,6 +146,143 @@
     collisionContacts: new Set(),
     visualEffects: [],
   };
+
+  const sound = {
+    context: null,
+    output: null,
+    enabled: false,
+    volume: Number(hud.soundVolume.value),
+    musicInterval: null,
+    lastSwingCueAt: new Map(),
+  };
+  const musicNotes = [220, 261.63, 329.63, 293.66, 196, 246.94, 293.66, 261.63];
+
+  function updateSoundControls() {
+    hud.soundToggle.textContent = sound.enabled ? "Sound: On" : "Sound: Off";
+    hud.soundToggle.setAttribute("aria-pressed", String(sound.enabled));
+    hud.soundStatus.textContent = sound.enabled ? "Sound is on" : "Sound is off";
+  }
+
+  function playTone(frequency, duration, volume, waveform, delay = 0) {
+    if (!sound.enabled || !sound.context || !sound.output) return;
+
+    const startTime = sound.context.currentTime + delay;
+    const oscillator = sound.context.createOscillator();
+    const envelope = sound.context.createGain();
+    oscillator.type = waveform;
+    oscillator.frequency.setValueAtTime(frequency, startTime);
+    envelope.gain.setValueAtTime(0.0001, startTime);
+    envelope.gain.exponentialRampToValueAtTime(Math.max(volume, 0.0002), startTime + 0.015);
+    envelope.gain.exponentialRampToValueAtTime(0.0001, startTime + duration);
+    oscillator.connect(envelope);
+    envelope.connect(sound.output);
+    oscillator.start(startTime);
+    oscillator.stop(startTime + duration + 0.02);
+  }
+
+  function playSwingSound(pendulumIndex) {
+    const lastCueAt = sound.lastSwingCueAt.get(pendulumIndex);
+    if (lastCueAt !== undefined && game.elapsedSeconds - lastCueAt < 0.2) return;
+    sound.lastSwingCueAt.set(pendulumIndex, game.elapsedSeconds);
+    playTone(190 + pendulumIndex * 35, 0.065, 0.035, "sine");
+  }
+
+  function playSynchronizationSound() {
+    [523.25, 659.25, 783.99].forEach((frequency, index) => {
+      playTone(frequency, 0.3, 0.045, "sine", index * 0.09);
+    });
+  }
+
+  function playActivationSound() {
+    playTone(440, 0.12, 0.05, "triangle");
+    playTone(659.25, 0.22, 0.04, "sine", 0.08);
+  }
+
+  function playCollisionSound(isHazardCollision) {
+    playTone(isHazardCollision ? 110 : 165, 0.16, 0.055, "triangle");
+  }
+
+  function playVictorySound() {
+    [523.25, 659.25, 783.99, 1046.5].forEach((frequency, index) => {
+      playTone(frequency, 0.55, 0.05, "sine", index * 0.14);
+    });
+  }
+
+  function startBackgroundMusic() {
+    if (!sound.enabled || sound.musicInterval !== null) return;
+    let noteIndex = 0;
+    const playNextNote = () => {
+      if (!sound.enabled || game.isPaused || game.isComplete || game.isGameOver) return;
+      const frequency = musicNotes[noteIndex % musicNotes.length];
+      playTone(frequency, 0.62, 0.016, "sine");
+      if (noteIndex % 4 === 0) {
+        playTone(frequency / 2, 1.1, 0.009, "triangle");
+      }
+      noteIndex += 1;
+    };
+    playNextNote();
+    sound.musicInterval = window.setInterval(playNextNote, 720);
+  }
+
+  function stopBackgroundMusic() {
+    if (sound.musicInterval === null) return;
+    window.clearInterval(sound.musicInterval);
+    sound.musicInterval = null;
+  }
+
+  function toggleSound() {
+    if (sound.enabled) {
+      sound.enabled = false;
+      stopBackgroundMusic();
+      if (sound.output) {
+        sound.output.gain.setTargetAtTime(0, sound.context.currentTime, 0.02);
+      }
+      updateSoundControls();
+      return;
+    }
+
+    const AudioContextConstructor = window.AudioContext || window.webkitAudioContext;
+    if (!AudioContextConstructor) {
+      hud.soundStatus.textContent = "Audio is not supported in this browser";
+      hud.soundToggle.disabled = true;
+      hud.soundVolume.disabled = true;
+      return;
+    }
+
+    try {
+      if (!sound.context) {
+        sound.context = new AudioContextConstructor();
+        sound.output = sound.context.createGain();
+        sound.output.gain.setValueAtTime(0, sound.context.currentTime);
+        sound.output.connect(sound.context.destination);
+      }
+    } catch (error) {
+      hud.soundStatus.textContent = "Audio could not be initialized";
+      console.error("Unable to initialize game audio.", error);
+      return;
+    }
+
+    sound.context.resume().then(() => {
+      sound.enabled = true;
+      sound.output.gain.setTargetAtTime(sound.volume, sound.context.currentTime, 0.03);
+      updateSoundControls();
+      startBackgroundMusic();
+    }).catch((error) => {
+      sound.enabled = false;
+      hud.soundStatus.textContent = "Audio could not be started";
+      console.error("Unable to start game audio.", error);
+    });
+  }
+
+  hud.soundToggle.addEventListener("click", toggleSound);
+  hud.soundVolumeValue.textContent = `${Math.round(sound.volume * 100)}%`;
+  hud.soundVolume.addEventListener("input", () => {
+    sound.volume = Number(hud.soundVolume.value);
+    hud.soundVolumeValue.textContent = `${Math.round(sound.volume * 100)}%`;
+    if (sound.enabled && sound.output) {
+      sound.output.gain.setTargetAtTime(sound.volume, sound.context.currentTime, 0.03);
+    }
+  });
 
   function createPendulumSprite(
     id,
@@ -526,12 +667,16 @@
   function updatePendulumPhysics(deltaSeconds) {
     physicsAccumulator += deltaSeconds;
     while (physicsAccumulator >= PHYSICS_STEP) {
-      getActivePendulums().forEach((sprite) => {
+      getActivePendulums().forEach((sprite, index) => {
         sprite.previousAngle = sprite.angle;
+        const previousAngularVelocity = sprite.angularVelocity;
         advancePendulum(
           sprite,
           PHYSICS_STEP * game.swingSpeedMultiplier * sprite.motionRate,
         );
+        if (previousAngularVelocity * sprite.angularVelocity < 0) {
+          playSwingSound(index);
+        }
       });
       physicsAccumulator -= PHYSICS_STEP;
       updateCollisionGeometry(getActivePendulums().map((sprite) => ({
@@ -757,6 +902,7 @@
     game.syncHoldSeconds = 0;
     game.syncRequiresRearm = game.alignmentTelemetry.aligned;
     game.inputFeedback = message;
+    playTone(196, 0.13, 0.035, "triangle");
     updateHud();
   }
 
@@ -844,6 +990,7 @@
     game.levelAccuracyBonus += Math.max(0, score - GOOD_SYNC_SCORE);
     game.totalAccuracyBonus += Math.max(0, score - GOOD_SYNC_SCORE);
     awardScore(score);
+    playSynchronizationSound();
     const reward = getTimingRewardLabel(score);
     if (game.level >= 4) {
       const stages = getCurrentLevelStages();
@@ -1284,6 +1431,7 @@
           isHazardCollision ? "#e88968" : "#f0d496",
           "collision",
         );
+        playCollisionSound(isHazardCollision);
         let penaltyMessage = "";
         if (isHazardCollision) {
           game.levelHazardCollisions += 1;
@@ -1431,6 +1579,7 @@
 
     configureLevel(game.level);
     game.elapsedSeconds = 0;
+    sound.lastSwingCueAt.clear();
     game.isPaused = false;
     game.lastFrameTime = 0;
     game.gearAwake = false;
@@ -1476,6 +1625,7 @@
     };
     game.collisionContacts.clear();
     game.visualEffects = [];
+    sound.lastSwingCueAt.clear();
     resetPendulums();
     updateMovingHazards();
     updateRotatingPlatforms();
@@ -1493,6 +1643,7 @@
       ? `Level ${game.level} unlocked · ${levelInstructions.replace(/^Level \d+: /, "")}`
       : levelInstructions;
     updateHud();
+    startBackgroundMusic();
   }
 
   function formatTime(seconds) {
@@ -1607,6 +1758,7 @@
       game.activatedMechanisms.add(id);
       game.totalSuccessfulActivations += 1;
       awardScore(MECHANISM_SCORE);
+      playActivationSound();
       const mechanism = mechanismSprites.find((sprite) => sprite.id === id);
       addVisualEffect(
         mechanism ? mechanism.x : WIDTH / 2,
@@ -1636,6 +1788,8 @@
     ) {
       game.isComplete = true;
       game.completedLevels.add(game.level);
+      playVictorySound();
+      stopBackgroundMusic();
       game.inputFeedback = game.level === 5
         ? "Final core engaged · ultimate pathway unlocked"
         : game.level === 4
@@ -2643,6 +2797,8 @@
       if (game.timeRemaining === 0) {
         game.isGameOver = true;
         game.gameOverReason = "Time ran out before all level objectives were complete.";
+        playCollisionSound(true);
+        stopBackgroundMusic();
         if (game.syncWindowOpen) {
           registerTimingMiss("Time expired · synchronization window missed");
         }

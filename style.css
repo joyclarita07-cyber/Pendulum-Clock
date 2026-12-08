@@ -117,6 +117,31 @@ progress::-moz-progress-bar {
   gap: 6px;
 }
 
+.sound-controls {
+  display: grid;
+  gap: 5px;
+  min-width: 90px;
+}
+
+.sound-controls label {
+  display: flex;
+  justify-content: space-between;
+  color: #aebdc0;
+  font-size: 0.68rem;
+}
+
+.sound-controls input {
+  width: 100%;
+  margin: 0;
+  accent-color: #d3a855;
+}
+
+.sound-controls small {
+  color: #aebdc0;
+  font-size: 0.65rem;
+  text-align: center;
+}
+
 .restart-button {
   align-self: stretch;
   min-height: 36px;

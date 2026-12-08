@@ -46,6 +46,12 @@
         <div class="hud-actions">
           <button class="restart-button" id="restart-button" type="button">Restart</button>
           <button class="restart-button next-level-button" id="next-level-button" type="button" hidden>Next Level</button>
+          <div class="sound-controls">
+            <button class="restart-button sound-toggle" id="sound-toggle" type="button" aria-pressed="false">Sound: Off</button>
+            <label for="sound-volume">Volume <output id="sound-volume-value">30%</output></label>
+            <input id="sound-volume" type="range" min="0" max="1" step="0.05" value="0.3">
+            <small id="sound-status" aria-live="polite">Sound is off</small>
+          </div>
         </div>
       </section>
       <p class="game-status" id="game-status" aria-live="polite">Level 1: align the two pendulums, then press Enter when HIT NOW appears.</p>

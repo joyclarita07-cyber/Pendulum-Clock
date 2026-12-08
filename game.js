@@ -47,7 +47,7 @@
   const PERFECT_TIMING_BONUS = 200;
   const PERFECT_SYNC_SCORE = GOOD_SYNC_SCORE + PERFECT_TIMING_BONUS;
   const canvas = document.getElementById("game-canvas");
-  const context = canvas.getContext("2d");
+  let context = canvas.getContext("2d");
   const hud = {
     level: document.getElementById("level-value"),
     levelProgress: document.getElementById("level-progress"),
@@ -552,6 +552,8 @@
   };
 
   let physicsAccumulator = 0;
+  let staticBackgroundCanvas = null;
+  let staticBackgroundLevel = null;
 
   function getActivePendulums() {
     return pendulumSprites.slice(0, game.level >= 3 ? 3 : 2);
@@ -2582,19 +2584,53 @@
     context.fillText("Select Retry Level above to try this stage again", WIDTH / 2, 350);
   }
 
-  function renderScene(timestamp) {
-    const pendulumPoses = getActivePendulums().map(getPendulumPose);
-    updateCollisionGeometry(pendulumPoses);
-    context.clearRect(0, 0, WIDTH, HEIGHT);
+  function drawStaticScene() {
     drawBackdrop();
     drawArch(248, 220, 208);
     drawArch(480, 220, 208);
     if (game.level >= 3) drawArch(712, 220, 208);
-    drawLevelInstructions();
-
     drawStone(92, 176, 776, 14, "#786445");
     drawStone(104, 190, 752, 9, "#3d3529");
     obstacleSprites.forEach(drawPlatform);
+    drawTorch(106, 352);
+    drawTorch(854, 352);
+  }
+
+  function getStaticBackgroundCanvas() {
+    if (staticBackgroundCanvas && staticBackgroundLevel === game.level) {
+      return staticBackgroundCanvas;
+    }
+    if (typeof document.createElement !== "function") return null;
+
+    const backgroundCanvas = document.createElement("canvas");
+    backgroundCanvas.width = WIDTH;
+    backgroundCanvas.height = HEIGHT;
+    const backgroundContext = backgroundCanvas.getContext("2d");
+    if (!backgroundContext) return null;
+
+    const visibleContext = context;
+    context = backgroundContext;
+    try {
+      drawStaticScene();
+    } finally {
+      context = visibleContext;
+    }
+    staticBackgroundCanvas = backgroundCanvas;
+    staticBackgroundLevel = game.level;
+    return staticBackgroundCanvas;
+  }
+
+  function renderScene(timestamp) {
+    const pendulumPoses = getActivePendulums().map(getPendulumPose);
+    updateCollisionGeometry(pendulumPoses);
+    context.clearRect(0, 0, WIDTH, HEIGHT);
+    const staticBackground = getStaticBackgroundCanvas();
+    if (staticBackground) {
+      context.drawImage(staticBackground, 0, 0);
+    } else {
+      drawStaticScene();
+    }
+    drawLevelInstructions();
 
     if (game.bridgeProgress > 0) {
       const visibleWidth = bridgeSprite.width * game.bridgeProgress;
@@ -2631,8 +2667,6 @@
 
     drawRotatingPlatforms();
     drawTimedBarriers();
-    drawTorch(106, 352);
-    drawTorch(854, 352);
 
     getActivePendulums().forEach((sprite, index) => {
       drawPendulumTrail(sprite, pendulumPoses[index].angle);

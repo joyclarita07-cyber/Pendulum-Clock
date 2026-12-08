@@ -105,6 +105,7 @@
     completedLevels: new Set(),
     isComplete: false,
     isGameOver: false,
+    gameOverReason: null,
     victoryStartedAt: null,
     selectedPendulumIndex: 0,
     phaseAdjustments: [0, 0, 0],
@@ -1369,6 +1370,7 @@
     game.finalCoreActivated = false;
     game.isComplete = false;
     game.isGameOver = false;
+    game.gameOverReason = null;
     game.victoryStartedAt = null;
     game.selectedPendulumIndex = 0;
     game.phaseAdjustments.fill(0);
@@ -1432,6 +1434,7 @@
     hud.levelProgress.textContent = `${game.completedLevels.size} / 5 stages cleared`;
     hud.score.textContent = game.score.toLocaleString();
     hud.timer.textContent = formatTime(game.timeRemaining);
+    hud.restartButton.textContent = game.isGameOver ? "Retry Level" : "Restart";
     hud.progress.max = getMechanismCount();
     hud.progress.value = progress;
     hud.progressText.textContent = `${progress} / ${getMechanismCount()}`;
@@ -1485,7 +1488,7 @@
         ? `Campaign complete! ${completionMessage} Level score: ${levelScore}. Final score: ${campaignScore}.`
         : `${completionMessage} Level score: ${levelScore}. Campaign score: ${campaignScore}. Level ${game.level + 1} unlocked; select Next Level to continue.`;
     } else if (game.isGameOver) {
-      hud.status.textContent = "Time expired. Restart to try again.";
+      hud.status.textContent = `${game.gameOverReason} Level score: ${game.levelScore.toLocaleString()}. Campaign score: ${game.score.toLocaleString()}. Select Retry Level to try again.`;
     } else if (game.isPaused) {
       hud.status.textContent = "Paused. Press Space to resume.";
     } else {
@@ -2272,6 +2275,29 @@
     );
   }
 
+  function drawFailureOverlay() {
+    context.fillStyle = "rgba(12, 16, 18, 0.78)";
+    context.fillRect(0, 0, WIDTH, HEIGHT);
+    context.fillStyle = "rgba(45, 37, 37, 0.98)";
+    context.fillRect(236, 164, 488, 212);
+    context.strokeStyle = "#e88968";
+    context.lineWidth = 3;
+    context.strokeRect(236, 164, 488, 212);
+    context.textAlign = "center";
+    context.fillStyle = "#ffb092";
+    context.font = "700 30px system-ui, sans-serif";
+    context.fillText("LEVEL FAILED", WIDTH / 2, 218);
+    context.fillStyle = "#eef4f3";
+    context.font = "600 16px system-ui, sans-serif";
+    context.fillText(game.gameOverReason, WIDTH / 2, 258);
+    context.font = "15px system-ui, sans-serif";
+    context.fillText(`Level score: ${game.levelScore.toLocaleString()}`, WIDTH / 2, 294);
+    context.fillText(`Campaign score: ${game.score.toLocaleString()}`, WIDTH / 2, 320);
+    context.fillStyle = "#b7c8ce";
+    context.font = "14px system-ui, sans-serif";
+    context.fillText("Select Retry Level above to try this stage again", WIDTH / 2, 350);
+  }
+
   function renderScene(timestamp) {
     const pendulumPoses = getActivePendulums().map(getPendulumPose);
     updateCollisionGeometry(pendulumPoses);
@@ -2452,13 +2478,14 @@
 
     if (game.isComplete) {
       drawVictoryOverlay(timestamp);
-    } else if (game.isPaused || game.isGameOver) {
+    } else if (game.isGameOver) {
+      drawFailureOverlay();
+    } else if (game.isPaused) {
       context.fillStyle = "rgba(12, 16, 18, 0.58)";
       context.fillRect(0, 0, WIDTH, HEIGHT);
       context.fillStyle = "#f1dfb6";
       context.font = "600 30px system-ui, sans-serif";
-      const message = game.isGameOver ? "TIME EXPIRED" : "PAUSED";
-      context.fillText(message, WIDTH / 2, HEIGHT / 2);
+      context.fillText("PAUSED", WIDTH / 2, HEIGHT / 2);
     }
   }
 
@@ -2478,6 +2505,7 @@
       game.timeRemaining = Math.max(0, game.timeRemaining - deltaSeconds);
       if (game.timeRemaining === 0) {
         game.isGameOver = true;
+        game.gameOverReason = "Time ran out before all level objectives were complete.";
         if (game.syncWindowOpen) {
           registerTimingMiss("Time expired · synchronization window missed");
         }

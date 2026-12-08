@@ -1373,6 +1373,8 @@
     game.gameOverReason = null;
     game.victoryStartedAt = null;
     game.selectedPendulumIndex = 0;
+    game.hoveredObject = null;
+    canvas.style.cursor = "default";
     game.phaseAdjustments.fill(0);
     game.swingSpeedMultiplier = 1;
     game.syncHoldSeconds = 0;
